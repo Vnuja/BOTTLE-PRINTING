@@ -1,9 +1,16 @@
 import mongoose from 'mongoose';
 import { config } from './config.js';
 
-export async function connectDb() {
+/**
+ * light = true (serverless / Vercel): only connect. Collections, indexes and the
+ * replica-set check are done once by `npm run seed`, not on every cold start.
+ */
+export async function connectDb({ light = false } = {}) {
   mongoose.set('strictQuery', true);
-  await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 10000 });
+  if (mongoose.connection.readyState !== 1) {
+    await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 10000, maxPoolSize: light ? 5 : 10 });
+  }
+  if (light) return;
 
   // Create collections + indexes up front: MongoDB cannot always create a
   // collection implicitly inside a transaction on older servers.

@@ -25,6 +25,8 @@ export function createApp() {
     next();
   });
 
+  app.get('/', (_req, res) => res.json({ name: 'ONEFINE Bottle API', status: 'ok', health: '/api/v1/health' }));
+
   const api = express.Router();
   api.get('/health', (_req, res) => res.json({ ok: true, db: mongoose.connection.readyState === 1 }));
   api.use('/auth', authRoutes);

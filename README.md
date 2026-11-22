@@ -62,3 +62,14 @@ Orders accept an optional `externalRef` so the quotation system can create order
 | Printing rates editable, snapshotted per order | `Setting` model + `createOrder` |
 
 See **DECISIONS.md** for every interpretation I made and what is waiting for your approval.
+
+## 6. Deploying to Vercel (two projects from the same repo)
+
+**Backend project** — Root Directory: `server`
+Environment variables: `MONGODB_URI`, `JWT_SECRET` (32+ chars), `CLIENT_ORIGIN` (the frontend URL, e.g. `https://bottle-onefine.vercel.app`, no trailing slash), optional `JWT_EXPIRES_HOURS`.
+MongoDB Atlas -> Network Access must allow Vercel (Vercel has no fixed IPs, so `0.0.0.0/0`; keep the database password strong).
+Run `npm run seed` ONCE on your PC with the production `MONGODB_URI` in `server/.env` (creates collections, indexes and the first admin). Serverless starts do not do this.
+Check: `https://<backend>/api/v1/health` -> `{"ok":true,"db":true}`.
+
+**Frontend project** — Root Directory: `client`
+Environment variable (build time): `VITE_API_URL=https://<backend>/api/v1`  — then **Redeploy** (Vite reads it while building).
