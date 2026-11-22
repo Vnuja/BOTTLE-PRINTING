@@ -1,0 +1,309 @@
+import { Order, PRINT_TYPES } from '../../models/Order.js';
+import { Batch } from '../../models/Batch.js';
+import { DamageRecord } from '../../models/DamageRecord.js';
+import { Activity } from '../../models/Activity.js';
+import { getSettings } from '../../models/Setting.js';
+import { withTx } from '../../lib/tx.js';
+import { nextSeq, fmt } from '../../lib/counter.js';
+import { logActivity } from '../../lib/activity.js';
+import { round2 } from '../../lib/money.js';
+import { notFound, conflict, AppError } from '../../lib/errors.js';
+import { num, str, date, oid, isOid } from '../../lib/validate.js';
+import { allocateFIFO, sumCost, orderProfit } from '../../core/fifo.js';
+import { escapeRegex, pageParams, sortParam } from '../../lib/query.js';
+
+// available = accepted - used - damaged - reserved  (reserved stock is never touched by others)
+const AVAILABLE_EXPR = (qty) => ({
+  $expr: {
+    $gte: [
+      {
+        $subtract: [
+          { $subtract: [{ $subtract: ['$acceptedQty', '$usedQty'] }, '$damagedQty'] },
+          '$reservedQty',
+        ],
+      },
+      qty,
+    ],
+  },
+});
+
+async function loadOrder(id, session) {
+  oid(id, 'Order id');
+  const o = await Order.findById(id).session(session);
+  if (!o) throw notFound('Order not found');
+  return o;
+}
+
+function assertStatus(order, expected, action) {
+  if (order.status !== expected) {
+    throw conflict(`${action} requires status "${expected}" (this order is "${order.status}")`);
+  }
+}
+
+const batchFilter = (order) => {
+  const f = { acceptedQty: { $gt: 0 } };
+  if (order.bottleType) f.bottleType = order.bottleType;
+  return f;
+};
+
+// ---------------------------------------------------------------- queries
+
+export async function listOrders(q) {
+  const filter = {};
+  if (q.status) filter.status = q.status;
+  if (q.printType) filter.printType = q.printType;
+  if (q.from || q.to) {
+    filter.orderDate = {};
+    if (q.from) filter.orderDate.$gte = new Date(q.from);
+    if (q.to) filter.orderDate.$lte = new Date(q.to);
+  }
+  if (q.q) {
+    const rx = new RegExp(escapeRegex(q.q), 'i');
+    filter.$or = [{ orderNumber: rx }, { notes: rx }, { externalRef: rx }];
+  }
+  const { page, limit, skip } = pageParams(q);
+  const sort = sortParam(
+    q,
+    ['orderDate', 'orderNumber', 'quantity', 'sellingPrice', 'printingCost', 'status', 'revenue'],
+    ['orderDate', -1],
+  );
+  const [data, total] = await Promise.all([
+    Order.find(filter).sort(sort).skip(skip).limit(limit).populate('bottleType', 'name').lean(),
+    Order.countDocuments(filter),
+  ]);
+  return { data, meta: { total, page, limit } };
+}
+
+export async function getOrder(id) {
+  oid(id, 'Order id');
+  const order = await Order.findById(id).populate('bottleType', 'name').lean();
+  if (!order) throw notFound('Order not found');
+  const [damage, timeline] = await Promise.all([
+    DamageRecord.find({ order: id }).sort({ createdAt: 1 }).lean(),
+    Activity.find({ entityType: 'order', entityId: id }).sort({ at: 1 }).lean(),
+  ]);
+  return { ...order, damageRecords: damage, timeline };
+}
+
+// --------------------------------------------------------------- commands
+
+export async function createOrder(body, user) {
+  const quantity = num(body.quantity, 'Bottle quantity', { min: 1, int: true });
+  const sellingPrice = num(body.sellingPrice, 'Selling price per bottle', { min: 0 });
+  const printType = str(body.printType, 'Print type', { required: true, oneOf: PRINT_TYPES });
+  const orderDate = date(body.orderDate, 'Order date');
+  const notes = str(body.notes, 'Notes', { max: 2000 });
+  const bottleType = isOid(body.bottleType || '') ? body.bottleType : undefined;
+  const externalRef = str(body.externalRef, 'External reference', { max: 100 }) || undefined;
+  const reserveNow = body.reserveNow === true || body.reserveNow === 'true';
+
+  const order = await withTx(async (session) => {
+    // Printing Cost = Quantity x CURRENT rate; the rate and cost are stored on the order.
+    const settings = await getSettings(session);
+    const printingRate = settings.printingRates[printType];
+    const seq = await nextSeq('order', session);
+    const [created] = await Order.create(
+      [
+        {
+          orderNumber: fmt('ORD-', seq),
+          orderDate,
+          quantity,
+          sellingPrice,
+          printType,
+          printingRate,
+          printingCost: round2(quantity * printingRate),
+          revenue: round2(quantity * sellingPrice),
+          bottleType,
+          notes,
+          status: 'Confirmed',
+          source: externalRef ? 'api' : 'manual',
+          externalRef,
+          createdBy: user._id,
+        },
+      ],
+      { session },
+    );
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: created._id,
+        entityRef: created.orderNumber,
+        action: 'order.created',
+        message: `Order ${created.orderNumber} created: ${quantity} bottles, ${printType} print at Rs. ${printingRate}/bottle (printing cost Rs. ${created.printingCost})`,
+        user,
+      },
+      session,
+    );
+    return created.toObject();
+  });
+
+  // Reservation only happens after the order is confirmed (i.e. after it exists).
+  let warning;
+  let result = order;
+  if (reserveNow) {
+    try {
+      result = await reserveOrder(order._id, user);
+    } catch (err) {
+      if (!(err instanceof AppError)) throw err;
+      warning = `Order created but stock was not reserved: ${err.message}`;
+    }
+  }
+  return { order: result, warning };
+}
+
+export async function updateOrderNotes(id, body, user) {
+  return withTx(async (session) => {
+    const o = await loadOrder(id, session);
+    o.notes = str(body.notes, 'Notes', { max: 2000 });
+    await o.save({ session });
+    await logActivity({ entityType: 'order', entityId: o._id, entityRef: o.orderNumber, action: 'order.updated', message: 'Order notes updated', user }, session);
+    return o.toObject();
+  });
+}
+
+/** FIFO reservation: oldest batch first, only from AVAILABLE stock, all-or-nothing. */
+export async function reserveOrder(id, user) {
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Confirmed', 'Reserving stock');
+
+    const batches = await Batch.find(batchFilter(order)).session(session).lean();
+    const res = allocateFIFO(batches, order.quantity);
+    if (!res.ok) {
+      throw conflict(
+        `Insufficient available stock: ${order.quantity - res.short} of ${order.quantity} bottles available (short by ${res.short})`,
+      );
+    }
+    for (const a of res.allocations) {
+      const r = await Batch.updateOne({ _id: a.batch, ...AVAILABLE_EXPR(a.qty) }, { $inc: { reservedQty: a.qty } }, { session });
+      if (r.modifiedCount !== 1) throw conflict('Stock changed while reserving. Please try again.');
+    }
+    order.allocations = res.allocations;
+    order.bottleCost = sumCost(res.allocations);
+    order.status = 'Reserved';
+    order.reservedAt = new Date();
+    await order.save({ session });
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'order.reserved',
+        message: `Reserved ${order.quantity} bottles (FIFO): ${res.allocations.map((a) => `${a.batchNumber} x${a.qty} @ Rs. ${a.unitCost}`).join(', ')}`,
+        user,
+      },
+      session,
+    );
+    return order.toObject();
+  });
+}
+
+export async function startProduction(id, user) {
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Reserved', 'Starting production');
+    order.status = 'Production';
+    order.productionStartedAt = new Date();
+    await order.save({ session });
+    await logActivity({ entityType: 'order', entityId: order._id, entityRef: order.orderNumber, action: 'production.started', message: 'Production Started', user }, session);
+    return order.toObject();
+  });
+}
+
+/**
+ * Production damage reduces ONLY available stock (FIFO). Reserved stock and the
+ * customer's order quantity are never touched; the loss belongs to the company.
+ */
+export async function recordDamage(id, body, user) {
+  const quantity = num(body.quantity, 'Damaged quantity', { min: 1, int: true });
+  const reason = str(body.reason, 'Damage reason', { required: true, max: 500 });
+
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Production', 'Recording damage');
+
+    const batches = await Batch.find(batchFilter(order)).session(session).lean();
+    const res = allocateFIFO(batches, quantity);
+    if (!res.ok) {
+      throw conflict(
+        `Only ${quantity - res.short} bottles of available stock remain. Production damage cannot reduce reserved stock; receive more stock first.`,
+      );
+    }
+    for (const a of res.allocations) {
+      const r = await Batch.updateOne({ _id: a.batch, ...AVAILABLE_EXPR(a.qty) }, { $inc: { damagedQty: a.qty } }, { session });
+      if (r.modifiedCount !== 1) throw conflict('Stock changed while recording damage. Please try again.');
+    }
+    const cost = sumCost(res.allocations);
+    await DamageRecord.create(
+      [{ order: order._id, orderNumber: order.orderNumber, quantity, reason, allocations: res.allocations, cost, recordedBy: user._id, recordedByName: user.name }],
+      { session },
+    );
+    order.damageQty += quantity;
+    order.damageCost = round2(order.damageCost + cost);
+    await order.save({ session });
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'damage.recorded',
+        message: `Damage Recorded: ${quantity} bottles (${reason}), company loss Rs. ${cost}`,
+        user,
+      },
+      session,
+    );
+    return order.toObject();
+  });
+}
+
+/** Production finished: reserved bottles become used stock. */
+export async function completeOrder(id, user) {
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Production', 'Completing the order');
+    for (const a of order.allocations) {
+      const r = await Batch.updateOne(
+        { _id: a.batch, reservedQty: { $gte: a.qty } },
+        { $inc: { reservedQty: -a.qty, usedQty: a.qty } },
+        { session },
+      );
+      if (r.modifiedCount !== 1) throw conflict(`Reserved stock for ${a.batchNumber} is inconsistent; cannot complete`);
+    }
+    order.status = 'Completed';
+    order.completedAt = new Date();
+    await order.save({ session });
+    await logActivity({ entityType: 'order', entityId: order._id, entityRef: order.orderNumber, action: 'order.completed', message: 'Production Completed', user }, session);
+    return order.toObject();
+  });
+}
+
+/** Delivery is the only moment profit is calculated. */
+export async function deliverOrder(id, user) {
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Completed', 'Delivering the order');
+    order.profit = orderProfit({
+      quantity: order.quantity,
+      sellingPrice: order.sellingPrice,
+      allocations: order.allocations,
+      printingCost: order.printingCost,
+      damageCost: order.damageCost,
+    });
+    order.status = 'Delivered';
+    order.deliveredAt = new Date();
+    await order.save({ session });
+    await logActivity({ entityType: 'order', entityId: order._id, entityRef: order.orderNumber, action: 'order.delivered', message: 'Order Delivered', user }, session);
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'profit.calculated',
+        message: `Profit Calculated: Rs. ${order.profit.grossProfit} (${order.profit.profitPct}%)`,
+        user,
+      },
+      session,
+    );
+    return order.toObject();
+  });
+}

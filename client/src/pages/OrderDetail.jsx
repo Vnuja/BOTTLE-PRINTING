@@ -1,0 +1,137 @@
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, useAsync } from '../api.js';
+import { PRINT_LABELS, fdate, fdatetime, money, qty } from '../format.js';
+import { Badge, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, StatCard, Timeline, useForm, useSubmit } from '../components/ui.jsx';
+
+const FLOW = ['Confirmed', 'Reserved', 'Production', 'Completed', 'Delivered'];
+const NEXT = {
+  Confirmed: { label: 'Reserve stock (FIFO)', path: 'reserve', ok: 'Stock reserved' },
+  Reserved: { label: 'Start production', path: 'start-production', ok: 'Production started' },
+  Production: { label: 'Complete production', path: 'complete', ok: 'Production completed' },
+  Completed: { label: 'Mark delivered', path: 'deliver', ok: 'Order delivered — profit calculated' },
+};
+
+export default function OrderDetail() {
+  const { id } = useParams();
+  const { data: o, loading, error, reload } = useAsync(() => api(`/orders/${id}`).then((r) => r.data), [id]);
+  const [busy, run] = useSubmit();
+  const [damage, setDamage] = useState(false);
+
+  if (loading && !o) return <Spinner />;
+  if (error) return <ErrorBox error={error} onRetry={reload} />;
+
+  const idx = FLOW.indexOf(o.status);
+  const next = NEXT[o.status];
+  const advance = async () => {
+    if (o.status === 'Completed' && !window.confirm('Mark this order as delivered? Profit will be calculated and the order is final.')) return;
+    if (await run(() => api(`/orders/${id}/${next.path}`, { method: 'POST' }), next.ok)) reload();
+  };
+
+  const p = o.profit;
+  return (
+    <>
+      <PageHeader title={o.orderNumber} subtitle={`Ordered ${fdate(o.orderDate)}${o.bottleType ? ` · ${o.bottleType.name}` : ''}${o.externalRef ? ` · ref ${o.externalRef}` : ''}`}>
+        <Badge>{o.status}</Badge>
+        <Link className="btn" to="/orders">← All orders</Link>
+      </PageHeader>
+
+      <div className="stepper">
+        {FLOW.map((s, i) => <div key={s} className={`step ${i < idx || o.status === 'Delivered' ? 'done' : i === idx ? 'current' : ''}`}>{s}</div>)}
+      </div>
+
+      <div className="row gap wrap" style={{ marginBottom: 16 }}>
+        {next && <button className="btn btn-primary" disabled={busy} onClick={advance}>{next.label}</button>}
+        {o.status === 'Production' && <button className="btn" onClick={() => setDamage(true)}>Record production damage</button>}
+      </div>
+
+      <div className="grid grid-4">
+        <StatCard label="Bottle quantity" value={qty(o.quantity)} sub="Fixed after confirmation" />
+        <StatCard label="Sales" value={money(o.revenue)} sub={`${money(o.sellingPrice)} per bottle`} />
+        <StatCard label="Printing cost" value={money(o.printingCost)} sub={`${PRINT_LABELS[o.printType]} @ ${money(o.printingRate)} (rate locked)`} />
+        <StatCard label="Production damage" value={qty(o.damageQty)} sub={`Company loss ${money(o.damageCost)}`} tone={o.damageQty ? 'danger' : undefined} />
+      </div>
+
+      <div className="grid grid-2">
+        <Panel title="FIFO bottle allocation">
+          {o.allocations.length === 0 ? (
+            <p className="muted">No stock reserved yet. Reservation uses the oldest batch first.</p>
+          ) : (
+            <table className="table">
+              <thead><tr><th>Batch</th><th className="right">Bottles</th><th className="right">Unit cost</th><th className="right">Cost</th></tr></thead>
+              <tbody>
+                {o.allocations.map((a) => (
+                  <tr key={a.batchNumber}><td>{a.batchNumber}</td><td className="right">{qty(a.qty)}</td><td className="right">{money(a.unitCost)}</td><td className="right">{money(a.cost)}</td></tr>
+                ))}
+                <tr><td><strong>Bottle cost (FIFO)</strong></td><td /><td /><td className="right"><strong>{money(o.bottleCost)}</strong></td></tr>
+              </tbody>
+            </table>
+          )}
+        </Panel>
+
+        <Panel title="Profit">
+          {p ? (
+            <dl className="kv">
+              <dt>Sales revenue</dt><dd>{money(p.revenue)}</dd>
+              <dt>− Bottle cost (FIFO)</dt><dd>{money(p.bottleCost)}</dd>
+              <dt>− Printing cost</dt><dd>{money(p.printingCost)}</dd>
+              <dt>− Production damage cost</dt><dd>{money(p.damageCost)}</dd>
+              <dt className="total">Gross profit</dt><dd className="total">{money(p.grossProfit)}</dd>
+              <dt>Profit %</dt><dd>{p.profitPct}%</dd>
+            </dl>
+          ) : (
+            <p className="muted">Profit is calculated only after the order is delivered.</p>
+          )}
+        </Panel>
+      </div>
+
+      <Panel title={`Damage records (${o.damageRecords.length})`}>
+        <table className="table">
+          <thead><tr><th>When</th><th>Reason</th><th>Batches</th><th className="right">Bottles</th><th className="right">Cost</th></tr></thead>
+          <tbody>
+            {o.damageRecords.map((d) => (
+              <tr key={d._id}>
+                <td>{fdatetime(d.createdAt)}</td><td>{d.reason}</td>
+                <td>{d.allocations.map((a) => `${a.batchNumber} ×${a.qty}`).join(', ')}</td>
+                <td className="right">{qty(d.quantity)}</td><td className="right">{money(d.cost)}</td>
+              </tr>
+            ))}
+            {o.damageRecords.length === 0 && <tr><td colSpan="5" className="muted">No damage recorded.</td></tr>}
+          </tbody>
+        </table>
+        <p className="muted" style={{ marginTop: 8 }}>Damage reduces only available stock. Reserved stock and the customer quantity are never reduced.</p>
+      </Panel>
+
+      {o.notes && <Panel title="Notes"><p style={{ whiteSpace: 'pre-wrap' }}>{o.notes}</p></Panel>}
+      <Panel title="Order timeline"><Timeline items={o.timeline} /></Panel>
+
+      {damage && <DamageModal id={id} onClose={() => setDamage(false)} onDone={() => { setDamage(false); reload(); }} />}
+    </>
+  );
+}
+
+function DamageModal({ id, onClose, onDone }) {
+  const [v, bind] = useForm({ quantity: '', reason: '' });
+  const [busy, run] = useSubmit();
+  const submit = async (e) => {
+    e.preventDefault();
+    if (await run(() => api(`/orders/${id}/damage`, { method: 'POST', body: v }), 'Damage recorded')) onDone();
+  };
+  return (
+    <Modal title="Record production damage" onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="form-grid">
+          <Field label="Damaged quantity"><input type="number" min="1" step="1" required {...bind('quantity')} /></Field>
+          <Field label="Damage reason"><input required list="reasons" {...bind('reason')} />
+            <datalist id="reasons">{['Printing defect', 'Cracked / broken', 'Misprint', 'Handling damage', 'Machine error'].map((r) => <option key={r} value={r} />)}</datalist>
+          </Field>
+        </div>
+        <p className="muted" style={{ marginTop: 12 }}>The loss is taken from available stock (oldest batch first) and belongs to the company. It is deducted from this order's profit.</p>
+        <div className="form-foot">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy}>Record damage</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
