@@ -106,3 +106,18 @@ test('order delete is allowed only before completion and without damage', () => 
   assert.equal(orderDeleteBlockers({ order: { status: 'Delivered' } }).length, 1);
   assert.equal(orderDeleteBlockers({ order: { status: 'Production' }, damageRecords: 1 }).length, 1);
 });
+
+test('delivery cost is deducted from profit', () => {
+  const p = orderProfit({ quantity: 100, sellingPrice: 1000, allocations: [{ qty: 100, unitCost: 500, cost: 50000 }], printingCost: 7000, damageCost: 0, deliveryCost: 1500 });
+  assert.equal(p.grossProfit, 41500);
+  assert.equal(p.deliveryCost, 1500);
+  assert.equal(orderProfit({ quantity: 100, sellingPrice: 1000, allocations: [{ qty: 100, unitCost: 500, cost: 50000 }], printingCost: 7000, damageCost: 0 }).grossProfit, 43000);
+});
+
+test('expenses after delivery reduce profit', () => {
+  const base = { quantity: 100, sellingPrice: 1000, allocations: [{ qty: 100, unitCost: 500, cost: 50000 }], printingCost: 7000, damageCost: 0, deliveryCost: 1500 };
+  assert.equal(orderProfit(base).grossProfit, 41500);
+  const p = orderProfit({ ...base, otherCosts: 2000 });
+  assert.equal(p.grossProfit, 39500);
+  assert.equal(p.expensesTotal, 2000);
+});

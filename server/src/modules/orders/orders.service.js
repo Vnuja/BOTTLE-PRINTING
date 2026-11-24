@@ -1,4 +1,4 @@
-import { Order, PRINT_TYPES } from '../../models/Order.js';
+import { Order, PRINT_TYPES, ORDER_EXPENSE_TYPES } from '../../models/Order.js';
 import { Batch } from '../../models/Batch.js';
 import { DamageRecord } from '../../models/DamageRecord.js';
 import { Activity } from '../../models/Activity.js';
@@ -281,7 +281,9 @@ export async function completeOrder(id, user) {
 }
 
 /** Delivery is the only moment profit is calculated. */
-export async function deliverOrder(id, user) {
+export async function deliverOrder(id, body, user) {
+  // Delivery cost is entered at the moment of delivery (0 if there was none) and is part of the profit.
+  const deliveryCost = round2(num(body?.deliveryCost, 'Delivery cost', { min: 0 }));
   return withTx(async (session) => {
     const order = await loadOrder(id, session);
     assertStatus(order, 'Completed', 'Delivering the order');
@@ -291,11 +293,13 @@ export async function deliverOrder(id, user) {
       allocations: order.allocations,
       printingCost: order.printingCost,
       damageCost: order.damageCost,
+      deliveryCost,
     });
+    order.deliveryCost = deliveryCost;
     order.status = 'Delivered';
     order.deliveredAt = new Date();
     await order.save({ session });
-    await logActivity({ entityType: 'order', entityId: order._id, entityRef: order.orderNumber, action: 'order.delivered', message: 'Order Delivered', user }, session);
+    await logActivity({ entityType: 'order', entityId: order._id, entityRef: order.orderNumber, action: 'order.delivered', message: `Order Delivered (delivery cost Rs. ${deliveryCost})`, user }, session);
     await logActivity(
       {
         entityType: 'order',
@@ -344,5 +348,82 @@ export async function deleteOrder(id, user) {
       session,
     );
     return { _id: order._id, orderNumber: order.orderNumber, released };
+  });
+}
+
+// ------------------------------------------------- expenses after delivery
+
+function reprofit(order) {
+  return orderProfit({
+    quantity: order.quantity,
+    sellingPrice: order.sellingPrice,
+    allocations: order.allocations,
+    printingCost: order.printingCost,
+    damageCost: order.damageCost,
+    deliveryCost: order.deliveryCost || 0,
+    otherCosts: order.expensesTotal,
+  });
+}
+
+/**
+ * An extra cost that appears AFTER delivery (return delivery, compensation, repair...).
+ * It reduces the delivered profit; the previous profit is kept in the activity log.
+ */
+export async function addOrderExpense(id, body, user) {
+  const e = {
+    type: str(body.type, 'Expense type', { required: true, oneOf: ORDER_EXPENSE_TYPES }),
+    amount: round2(num(body.amount, 'Amount', { min: 0.01 })),
+    notes: str(body.notes, 'Notes', { max: 500 }),
+    date: date(body.date, 'Date', { required: false }) ?? new Date(),
+    addedBy: user?.name,
+  };
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Delivered', 'Adding an expense after delivery');
+    const before = order.profit.grossProfit;
+    order.expenses.push(e);
+    order.expensesTotal = round2(order.expenses.reduce((s, x) => s + x.amount, 0));
+    order.profit = reprofit(order);
+    await order.save({ session });
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'order.expense.added',
+        message: `Expense added after delivery: ${e.type.replace(/_/g, ' ')} Rs. ${e.amount}. Profit Rs. ${before} -> Rs. ${order.profit.grossProfit}`,
+        user,
+      },
+      session,
+    );
+    return order.toObject();
+  });
+}
+
+export async function deleteOrderExpense(id, expenseId, user) {
+  oid(expenseId, 'Expense id');
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Delivered', 'Deleting an order expense');
+    const e = order.expenses.id(expenseId);
+    if (!e) throw notFound('Expense not found');
+    const before = order.profit.grossProfit;
+    const removed = { type: e.type, amount: e.amount };
+    order.expenses.pull({ _id: expenseId });
+    order.expensesTotal = round2(order.expenses.reduce((s, x) => s + x.amount, 0));
+    order.profit = reprofit(order);
+    await order.save({ session });
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'order.expense.deleted',
+        message: `Expense deleted: ${removed.type.replace(/_/g, ' ')} Rs. ${removed.amount}. Profit Rs. ${before} -> Rs. ${order.profit.grossProfit}`,
+        user,
+      },
+      session,
+    );
+    return order.toObject();
   });
 }

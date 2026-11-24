@@ -22,6 +22,9 @@ export default function OrderDetail() {
   const { data: o, loading, error, reload } = useAsync(() => api(`/orders/${id}`).then((r) => r.data), [id]);
   const [busy, run] = useSubmit();
   const [damage, setDamage] = useState(false);
+  const [delivering, setDelivering] = useState(false);
+  const [addExp, setAddExp] = useState(false);
+  const [delExp, setDelExp] = useState(null);
 
   if (loading && !o) return <Spinner />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -29,7 +32,7 @@ export default function OrderDetail() {
   const idx = FLOW.indexOf(o.status);
   const next = NEXT[o.status];
   const advance = async () => {
-    if (o.status === 'Completed' && !window.confirm('Mark this order as delivered? Profit will be calculated and the order is final.')) return;
+    if (o.status === 'Completed') return setDelivering(true); // delivery cost is asked first
     if (await run(() => api(`/orders/${id}/${next.path}`, { method: 'POST' }), next.ok)) reload();
   };
 
@@ -82,6 +85,8 @@ export default function OrderDetail() {
               <dt>− Bottle cost (FIFO)</dt><dd>{money(p.bottleCost)}</dd>
               <dt>− Printing cost</dt><dd>{money(p.printingCost)}</dd>
               <dt>− Damage cost</dt><dd>{money(p.damageCost)}</dd>
+              <dt>− Delivery cost</dt><dd>{money(p.deliveryCost || 0)}</dd>
+              <dt>− Expenses after delivery</dt><dd>{money(p.expensesTotal || 0)}</dd>
               <dt className="total">Gross profit</dt><dd className="total">{money(p.grossProfit)}</dd>
               <dt>Profit %</dt><dd>{p.profitPct}%</dd>
             </dl>
@@ -111,6 +116,40 @@ export default function OrderDetail() {
       {o.notes && <Panel title="Notes"><p style={{ whiteSpace: 'pre-wrap' }}>{o.notes}</p></Panel>}
       <Panel title="Order timeline"><Timeline items={o.timeline} /></Panel>
 
+      {o.status === 'Delivered' && (
+        <Panel title={`Expenses after delivery (${o.expenses?.length || 0})`} actions={<button className="btn btn-primary btn-sm" onClick={() => setAddExp(true)}>+ Add expense</button>}>
+          <table className="table">
+            <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th className="right">Amount</th>{isAdmin && <th />}</tr></thead>
+            <tbody>
+              {o.expenses?.map((x) => (
+                <tr key={x._id}>
+                  <td>{fdate(x.date)}</td><td>{ORDER_EXPENSE_LABELS[x.type]}</td><td>{x.notes || '—'}</td>
+                  <td className="right">{money(x.amount)}</td>
+                  {isAdmin && <td className="right"><button className="btn btn-sm btn-danger" onClick={() => setDelExp(x)}>Delete</button></td>}
+                </tr>
+              ))}
+              {!o.expenses?.length && <tr><td colSpan={isAdmin ? 5 : 4} className="muted">No expenses after delivery.</td></tr>}
+            </tbody>
+          </table>
+          <p className="muted" style={{ marginTop: 8 }}>Each expense reduces this order's profit. The earlier profit stays in the timeline.</p>
+        </Panel>
+      )}
+      {addExp && <OrderExpenseModal id={id} onClose={() => setAddExp(false)} onDone={() => { setAddExp(false); reload(); }} />}
+      {delExp && (
+        <ConfirmDialog
+          title="Delete this expense?"
+          onClose={() => setDelExp(null)}
+          onConfirm={async () => {
+            await api(`/orders/${id}/expenses/${delExp._id}`, { method: 'DELETE' });
+            toast.success('Expense deleted');
+            setDelExp(null);
+            reload();
+          }}
+        >
+          <strong>{ORDER_EXPENSE_LABELS[delExp.type]}</strong> ({money(delExp.amount)}) will be removed and this order's profit increases by that amount.
+        </ConfirmDialog>
+      )}
+      {delivering && <DeliverModal id={id} onClose={() => setDelivering(false)} onDone={() => { setDelivering(false); reload(); }} />}
       {damage && <DamageModal id={id} onClose={() => setDamage(false)} onDone={() => { setDamage(false); reload(); }} />}
       {confirmDel && (
         <ConfirmDialog
@@ -126,6 +165,57 @@ export default function OrderDetail() {
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+const ORDER_EXPENSE_LABELS = { return_delivery: 'Return delivery', compensation: 'Customer compensation', repair: 'Repair / rework', other: 'Other' };
+
+function OrderExpenseModal({ id, onClose, onDone }) {
+  const [v, bind] = useForm({ type: 'return_delivery', amount: '', notes: '', date: new Date().toISOString().slice(0, 10) });
+  const [busy, run] = useSubmit();
+  const submit = async (e) => {
+    e.preventDefault();
+    if (await run(() => api(`/orders/${id}/expenses`, { method: 'POST', body: v }), 'Expense added')) onDone();
+  };
+  return (
+    <Modal title="Add expense after delivery" onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="form-grid">
+          <Field label="Type"><select {...bind('type')}>{Object.entries(ORDER_EXPENSE_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+          <Field label="Amount (Rs.)"><input type="number" min="0.01" step="0.01" required autoFocus {...bind('amount')} /></Field>
+          <Field label="Date"><input type="date" required {...bind('date')} /></Field>
+          <Field label="Notes"><input {...bind('notes')} /></Field>
+        </div>
+        <p className="muted" style={{ marginTop: 12 }}>This reduces the delivered profit of this order.</p>
+        <div className="form-foot">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy}>Add expense</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function DeliverModal({ id, onClose, onDone }) {
+  const [v, bind] = useForm({ deliveryCost: '' });
+  const [busy, run] = useSubmit();
+  const submit = async (e) => {
+    e.preventDefault();
+    if (await run(() => api(`/orders/${id}/deliver`, { method: 'POST', body: v }), 'Order delivered — profit calculated')) onDone();
+  };
+  return (
+    <Modal title="Mark as delivered" onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="form-grid">
+          <Field label="Delivery cost (Rs.)" span={2} hint="Enter 0 if this delivery cost nothing."><input type="number" min="0" step="0.01" required autoFocus {...bind('deliveryCost')} /></Field>
+        </div>
+        <p className="muted" style={{ marginTop: 12 }}>The delivery cost is deducted from this order's profit. Profit is calculated now and the order becomes final.</p>
+        <div className="form-foot">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy}>Mark delivered</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

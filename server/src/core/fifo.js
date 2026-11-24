@@ -59,10 +59,10 @@ export function repriceAllocations(allocations, batchId, unitCost) {
 }
 
 /** Gross profit - only ever computed when an order is delivered. */
-export function orderProfit({ quantity, sellingPrice, allocations, printingCost, damageCost }) {
+export function orderProfit({ quantity, sellingPrice, allocations, printingCost, damageCost, deliveryCost = 0, otherCosts = 0 }) {
   const revenue = round2(quantity * sellingPrice);
   const bottleCost = sumCost(allocations);
-  const grossProfit = round2(revenue - bottleCost - printingCost - damageCost);
+  const grossProfit = round2(revenue - bottleCost - printingCost - damageCost - deliveryCost - otherCosts);
   const profitPct = revenue > 0 ? round2((grossProfit / revenue) * 100) : 0;
-  return { revenue, bottleCost, printingCost, damageCost, grossProfit, profitPct };
+  return { revenue, bottleCost, printingCost, damageCost, deliveryCost, expensesTotal: otherCosts, grossProfit, profitPct };
 }

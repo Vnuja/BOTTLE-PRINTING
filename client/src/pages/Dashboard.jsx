@@ -69,11 +69,13 @@ export default function Dashboard() {
       </div>
 
       <Panel title="Gross profit (delivered orders)" actions={<span className="muted">{profit.orders} delivered order(s)</span>}>
-        <div className="grid grid-4" style={{ marginBottom: 0 }}>
+        <div className="grid grid-3" style={{ marginBottom: 0 }}>
           <StatCard label="Sales" value={money(profit.sales)} />
           <StatCard label="Bottle Cost (FIFO)" value={money(profit.bottleCost)} />
           <StatCard label="Printing Cost" value={money(profit.printingCost)} />
           <StatCard label="Damage Cost" value={money(profit.damageCost)} />
+          <StatCard label="Delivery Cost" value={money(profit.deliveryCost)} />
+          <StatCard label="Order Expenses (after delivery)" value={money(profit.expensesTotal)} />
         </div>
         <div className="grid grid-2" style={{ margin: '16px 0 0' }}>
           <StatCard label="Gross Profit" value={money(profit.grossProfit)} tone={profit.grossProfit < 0 ? 'danger' : 'ok'} />

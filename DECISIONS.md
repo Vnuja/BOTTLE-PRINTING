@@ -14,6 +14,8 @@ Your business rules were implemented as written. Where the spec was silent or tw
 | 6 | "Oldest batch" | Earliest purchase date, then batch number. |
 | 7 | Reservation | All-or-nothing. If stock is short, the order stays **Confirmed** with a clear message (no partial reservation / backorder). |
 | 8 | Production damage | Taken from **available** stock, oldest batch first. If available stock is too low the damage cannot be recorded (reserved stock is never reduced). Damage cost = bottle cost only (not printing). **Decided by you:** damage can also be recorded after production is Completed, until the order is Delivered (same source, same cost, included in profit at delivery). |
+| 8b | Delivery cost | **Decided by you:** entered when marking an order Delivered (0 allowed, required). Profit = sales − FIFO bottle cost − printing − damage − **delivery cost**. It is stored on the order and shown on the dashboard. Delivered orders from before this change count as 0. |
+| 8c | Expenses on an order after delivery | **Decided by you:** a Delivered order can receive extra expenses (return delivery, customer compensation, repair / rework, other). Each one reduces that order's profit; the profit before and after is logged on the timeline. Admins can delete an expense (profit goes back up). This is the one case where a delivered order's profit changes. Only Delivered orders take these (before delivery use the delivery cost). |
 | 9 | Low-stock alert | Your spec had no threshold, so it is a setting (default 100) compared with total available bottles. |
 | 10 | Order flow | Only forward: Confirmed → Reserved → Production → Completed → Delivered. No cancel / amend (your spec has none). |
 | 11 | Payments | Cannot exceed the pending balance. "Full payment" must equal the balance. Payable = bottle cost + all expenses. |
@@ -47,4 +49,4 @@ Damage found after an order is **Delivered** (customer complaint, transit breaka
 ## D. Technical deviations from what I said earlier
 - Money is stored as numbers rounded to 2 decimals (unit cost to 6), **not** Decimal128.
 - Plain JavaScript, not TypeScript.
-- Server tests (19) pass here. The API and UI could not be run in my workspace (no package install / no MongoDB), so **first run on your machine is the first integration test** — tell me about any error and I will fix it.
+- Server tests (21) pass here. The API and UI could not be run in my workspace (no package install / no MongoDB), so **first run on your machine is the first integration test** — tell me about any error and I will fix it.

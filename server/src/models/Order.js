@@ -4,7 +4,19 @@ const { Schema } = mongoose;
 
 export const PRINT_TYPES = ['single', 'double', 'full'];
 export const PRINT_LABELS = { single: 'Single Side', double: 'Double Side', full: 'Full Bottle Wrap' };
+export const ORDER_EXPENSE_TYPES = ['return_delivery', 'compensation', 'repair', 'other'];
 export const ORDER_STATUSES = ['Confirmed', 'Reserved', 'Production', 'Completed', 'Delivered'];
+
+const orderExpenseSchema = new Schema(
+  {
+    type: { type: String, enum: ORDER_EXPENSE_TYPES, required: true },
+    amount: { type: Number, required: true, min: 0 },
+    notes: { type: String, trim: true },
+    date: { type: Date, default: Date.now },
+    addedBy: { type: String },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
 
 const allocationSchema = new Schema(
   {
@@ -23,6 +35,8 @@ const profitSchema = new Schema(
     bottleCost: Number,
     printingCost: Number,
     damageCost: Number,
+    deliveryCost: Number,
+    expensesTotal: Number,
     grossProfit: Number,
     profitPct: Number,
   },
@@ -54,6 +68,9 @@ const schema = new Schema(
     bottleCost: { type: Number, default: 0 },
     damageQty: { type: Number, default: 0 },
     damageCost: { type: Number, default: 0 },
+    deliveryCost: { type: Number, default: 0 }, // entered when the order is marked Delivered
+    expenses: [orderExpenseSchema], // extra costs added after delivery; they reduce the delivered profit
+    expensesTotal: { type: Number, default: 0 },
     profit: { type: profitSchema, default: undefined },
 
     reservedAt: Date,
