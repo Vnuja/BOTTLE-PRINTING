@@ -12,6 +12,7 @@ r.patch('/:id', h(async (req, res) => res.json({ data: await svc.updatePurchaseI
 r.delete('/:id', requireRole('admin'), h(async (req, res) => res.json({ data: await svc.deletePurchase(req.params.id, req.user) })));
 r.post('/:id/expenses', h(async (req, res) => res.status(201).json({ data: await svc.addExpense(req.params.id, req.body, req.user) })));
 r.delete('/:id/expenses/:expenseId', requireRole('admin'), h(async (req, res) => res.json({ data: await svc.deleteExpense(req.params.id, req.params.expenseId, req.user) })));
+r.delete('/:id/payments/:paymentId', requireRole('admin'), h(async (req, res) => res.json({ data: await svc.deletePayment(req.params.id, req.params.paymentId, req.user) })));
 r.post('/:id/payments', h(async (req, res) => res.status(201).json({ data: await svc.addPayment(req.params.id, req.body, req.user) })));
 r.post('/:id/receipts', h(async (req, res) => res.status(201).json({ data: await svc.addReceipt(req.params.id, req.body, req.user) })));
 

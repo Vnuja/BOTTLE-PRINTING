@@ -14,6 +14,7 @@ export default function PurchaseDetail() {
   const toast = useToast();
   const [confirmDel, setConfirmDel] = useState(false);
   const [delExpense, setDelExpense] = useState(null);
+  const [delPayment, setDelPayment] = useState(null);
   const { data: p, loading, error, reload } = useAsync(() => api(`/purchases/${id}`).then((r) => r.data), [id]);
   const [modal, setModal] = useState(null); // 'payment' | 'receipt' | 'replacement' | 'expense'
 
@@ -84,12 +85,12 @@ export default function PurchaseDetail() {
       <div className="grid grid-2">
         <Panel title={`Payments (${p.payments.length})`}>
           <table className="table">
-            <thead><tr><th>Date</th><th>Type</th><th>Method</th><th>Reference</th><th className="right">Amount</th></tr></thead>
+            <thead><tr><th>Date</th><th>Type</th><th>Method</th><th>Reference</th><th className="right">Amount</th>{isAdmin && <th />}</tr></thead>
             <tbody>
               {p.payments.map((x) => (
-                <tr key={x._id}><td>{fdate(x.paymentDate)}</td><td>{x.type}</td><td>{x.method}</td><td>{x.reference || '—'}</td><td className="right">{money(x.amount)}</td></tr>
+                <tr key={x._id}><td>{fdate(x.paymentDate)}</td><td>{x.type}</td><td>{x.method}</td><td>{x.reference || '—'}</td><td className="right">{money(x.amount)}</td>{isAdmin && <td className="right"><button className="btn btn-sm btn-danger" onClick={() => setDelPayment(x)}>Delete</button></td>}</tr>
               ))}
-              {p.payments.length === 0 && <tr><td colSpan="5" className="muted">No payments recorded.</td></tr>}
+              {p.payments.length === 0 && <tr><td colSpan={isAdmin ? 6 : 5} className="muted">No payments recorded.</td></tr>}
             </tbody>
           </table>
         </Panel>
@@ -146,6 +147,20 @@ export default function PurchaseDetail() {
       {modal === 'payment' && <PaymentModal p={p} onClose={() => setModal(null)} onDone={done} />}
       {(modal === 'receipt' || modal === 'replacement') && <ReceiptModal p={p} replacement={modal === 'replacement'} onClose={() => setModal(null)} onDone={done} />}
       {modal === 'expense' && <ExpenseModal p={p} onClose={() => setModal(null)} onDone={done} />}
+      {delPayment && (
+        <ConfirmDialog
+          title="Delete this payment?"
+          onClose={() => setDelPayment(null)}
+          onConfirm={async () => {
+            await api(`/purchases/${id}/payments/${delPayment._id}`, { method: 'DELETE' });
+            toast.success('Payment deleted');
+            setDelPayment(null);
+            reload();
+          }}
+        >
+          The payment of <strong>{money(delPayment.amount)}</strong> ({delPayment.method}) will be removed and the balance you owe the supplier goes back up by that amount. The deletion is recorded in the timeline. Deleting a payment is also what unlocks deleting a purchase that was paid.
+        </ConfirmDialog>
+      )}
       {delExpense && (
         <ConfirmDialog
           title="Delete this expense?"

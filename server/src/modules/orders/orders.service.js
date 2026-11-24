@@ -473,3 +473,30 @@ export async function addOrderExpensePayment(id, body, user) {
     return order.toObject();
   });
 }
+
+/** Administrators can remove a payment entered by mistake; the balance goes back up and the removal is logged. */
+export async function deleteOrderExpensePayment(id, paymentId, user) {
+  oid(paymentId, 'Payment id');
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Delivered', 'Deleting an expense payment');
+    const pay = order.expensePayments.id(paymentId);
+    if (!pay) throw notFound('Payment not found');
+    const removed = { type: pay.type, amount: pay.amount, method: pay.method, reference: pay.reference };
+    order.expensePayments.pull({ _id: paymentId });
+    order.expensePaidTotal = round2(order.expensePayments.reduce((s, x) => s + x.amount, 0));
+    await order.save({ session });
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'order.expense.payment.deleted',
+        message: `Payment deleted: Rs. ${removed.amount} (${removed.type}) via ${removed.method}${removed.reference ? ` ref ${removed.reference}` : ''}. Balance Rs. ${round2(order.expensesTotal - order.expensePaidTotal)}`,
+        user,
+      },
+      session,
+    );
+    return order.toObject();
+  });
+}

@@ -330,6 +330,33 @@ export async function deleteExpense(id, expenseId, user) {
   });
 }
 
+/** Administrators can remove a supplier payment entered by mistake; the balance goes back up and the removal is logged. */
+export async function deletePayment(id, paymentId, user) {
+  oid(paymentId, 'Payment id');
+  return withTx(async (session) => {
+    const p = await loadPurchase(id, session);
+    const pay = await Payment.findOne({ _id: paymentId, purchase: p._id }).session(session);
+    if (!pay) throw notFound('Payment not found');
+    const removed = { type: pay.type, amount: pay.amount, method: pay.method, reference: pay.reference };
+    await pay.deleteOne({ session });
+    p.paidTotal = round2(Math.max(0, p.paidTotal - removed.amount));
+    p.paymentStatus = derivePaymentStatus(p.totalPayable, p.paidTotal);
+    await p.save({ session });
+    await logActivity(
+      {
+        entityType: 'purchase',
+        entityId: p._id,
+        entityRef: p.purchaseNumber,
+        action: 'payment.deleted',
+        message: `Payment deleted: Rs. ${removed.amount} (${removed.type}) via ${removed.method}${removed.reference ? ` ref ${removed.reference}` : ''}. Balance Rs. ${round2(p.totalPayable - p.paidTotal)}`,
+        user,
+      },
+      session,
+    );
+    return p.toObject();
+  });
+}
+
 export async function addPayment(id, body, user) {
   const type = str(body.type, 'Payment type', { required: true, oneOf: ['advance', 'partial', 'full'] });
   const amount = round2(num(body.amount, 'Amount', { min: 0.01 }));

@@ -26,6 +26,7 @@ export default function OrderDetail() {
   const [addExp, setAddExp] = useState(false);
   const [delExp, setDelExp] = useState(null);
   const [payExp, setPayExp] = useState(false);
+  const [delPay, setDelPay] = useState(null);
 
   if (loading && !o) return <Spinner />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -146,20 +147,35 @@ export default function OrderDetail() {
             <dt className="total">Balance</dt><dd className="total">{money(expBalance)} {o.expensesTotal > 0 && <Badge>{expBalance <= 0.005 ? 'Paid' : (o.expensePaidTotal || 0) > 0 ? 'Partially Paid' : 'Unpaid'}</Badge>}</dd>
           </dl>
           <table className="table">
-            <thead><tr><th>Date</th><th>Type</th><th>Method</th><th>Reference</th><th className="right">Amount</th></tr></thead>
+            <thead><tr><th>Date</th><th>Type</th><th>Method</th><th>Reference</th><th className="right">Amount</th>{isAdmin && <th />}</tr></thead>
             <tbody>
               {o.expensePayments?.map((x) => (
                 <tr key={x._id}>
                   <td>{fdate(x.paymentDate)}</td><td>{x.type}</td><td>{x.method}</td><td>{x.reference || '—'}</td>
                   <td className="right">{money(x.amount)}</td>
+                  {isAdmin && <td className="right"><button className="btn btn-sm btn-danger" onClick={() => setDelPay(x)}>Delete</button></td>}
                 </tr>
               ))}
-              {!o.expensePayments?.length && <tr><td colSpan="5" className="muted">No payments yet.</td></tr>}
+              {!o.expensePayments?.length && <tr><td colSpan={isAdmin ? 6 : 5} className="muted">No payments yet.</td></tr>}
             </tbody>
           </table>
-          <p className="muted" style={{ marginTop: 8 }}>Payments cannot exceed the balance and are permanent records.</p>
+          <p className="muted" style={{ marginTop: 8 }}>Payments cannot exceed the balance. Administrators can delete a payment entered by mistake.</p>
         </Panel>
         </div>
+      )}
+      {delPay && (
+        <ConfirmDialog
+          title="Delete this payment?"
+          onClose={() => setDelPay(null)}
+          onConfirm={async () => {
+            await api(`/orders/${id}/expense-payments/${delPay._id}`, { method: 'DELETE' });
+            toast.success('Payment deleted');
+            setDelPay(null);
+            reload();
+          }}
+        >
+          The payment of <strong>{money(delPay.amount)}</strong> ({delPay.method}) will be removed and the unpaid balance goes back up by that amount. The deletion is recorded in the timeline.
+        </ConfirmDialog>
       )}
       {payExp && <ExpensePaymentModal o={o} balance={expBalance} onClose={() => setPayExp(false)} onDone={() => { setPayExp(false); reload(); }} />}
       {addExp && <OrderExpenseModal id={id} onClose={() => setAddExp(false)} onDone={() => { setAddExp(false); reload(); }} />}
