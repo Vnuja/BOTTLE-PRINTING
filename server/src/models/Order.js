@@ -18,6 +18,20 @@ const orderExpenseSchema = new Schema(
   { timestamps: { createdAt: true, updatedAt: false } },
 );
 
+// Payments made for the after-delivery expenses. Permanent records: never edited or deleted.
+const expensePaymentSchema = new Schema(
+  {
+    type: { type: String, enum: ['advance', 'partial', 'full'], required: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    paymentDate: { type: Date, required: true },
+    method: { type: String, required: true, trim: true },
+    reference: { type: String, trim: true },
+    notes: { type: String, trim: true },
+    recordedBy: { type: String },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+
 const allocationSchema = new Schema(
   {
     batch: { type: Schema.Types.ObjectId, ref: 'Batch' },
@@ -71,6 +85,8 @@ const schema = new Schema(
     deliveryCost: { type: Number, default: 0 }, // entered when the order is marked Delivered
     expenses: [orderExpenseSchema], // extra costs added after delivery; they reduce the delivered profit
     expensesTotal: { type: Number, default: 0 },
+    expensePayments: [expensePaymentSchema],
+    expensePaidTotal: { type: Number, default: 0 },
     profit: { type: profitSchema, default: undefined },
 
     reservedAt: Date,

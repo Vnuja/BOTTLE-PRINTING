@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, useAsync } from '../api.js';
-import { PRINT_LABELS, fdate, fdatetime, money, qty } from '../format.js';
+import { PRINT_LABELS, fdate, fdatetime, money, qty, today } from '../format.js';
 import { Badge, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, StatCard, Timeline, useForm, useSubmit, useToast } from '../components/ui.jsx';
 import { useAuth } from '../auth.jsx';
 
@@ -25,6 +25,7 @@ export default function OrderDetail() {
   const [delivering, setDelivering] = useState(false);
   const [addExp, setAddExp] = useState(false);
   const [delExp, setDelExp] = useState(null);
+  const [payExp, setPayExp] = useState(false);
 
   if (loading && !o) return <Spinner />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -37,6 +38,7 @@ export default function OrderDetail() {
   };
 
   const p = o.profit;
+  const expBalance = Math.round(((o.expensesTotal || 0) - (o.expensePaidTotal || 0)) * 100) / 100;
   return (
     <>
       <PageHeader title={o.orderNumber} subtitle={`Ordered ${fdate(o.orderDate)}${o.bottleType ? ` · ${o.bottleType.name}` : ''}${o.externalRef ? ` · ref ${o.externalRef}` : ''}`}>
@@ -51,7 +53,7 @@ export default function OrderDetail() {
 
       <div className="row gap wrap" style={{ marginBottom: 16 }}>
         {next && <button className="btn btn-primary" disabled={busy} onClick={advance}>{next.label}</button>}
-        {(o.status === 'Production' || o.status === 'Completed') && <button className="btn" onClick={() => setDamage(true)}>Record damage</button>}
+        {['Production', 'Completed', 'Delivered'].includes(o.status) && <button className="btn" onClick={() => setDamage(true)}>Record damage</button>}
       </div>
 
       <div className="grid grid-4">
@@ -110,13 +112,14 @@ export default function OrderDetail() {
             {o.damageRecords.length === 0 && <tr><td colSpan="5" className="muted">No damage recorded.</td></tr>}
           </tbody>
         </table>
-        <p className="muted" style={{ marginTop: 8 }}>Damage reduces only available stock. Reserved stock and the customer quantity are never reduced. It can be recorded during production and after completion, until the order is delivered.</p>
+        <p className="muted" style={{ marginTop: 8 }}>Damage reduces only available stock. Reserved stock and the customer quantity are never reduced. It can be recorded during production, after completion and after delivery (after delivery the profit is recalculated).</p>
       </Panel>
 
       {o.notes && <Panel title="Notes"><p style={{ whiteSpace: 'pre-wrap' }}>{o.notes}</p></Panel>}
       <Panel title="Order timeline"><Timeline items={o.timeline} /></Panel>
 
       {o.status === 'Delivered' && (
+        <div className="grid grid-2">
         <Panel title={`Expenses after delivery (${o.expenses?.length || 0})`} actions={<button className="btn btn-primary btn-sm" onClick={() => setAddExp(true)}>+ Add expense</button>}>
           <table className="table">
             <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th className="right">Amount</th>{isAdmin && <th />}</tr></thead>
@@ -133,7 +136,32 @@ export default function OrderDetail() {
           </table>
           <p className="muted" style={{ marginTop: 8 }}>Each expense reduces this order's profit. The earlier profit stays in the timeline.</p>
         </Panel>
+        <Panel
+          title={`Payments for expenses (${o.expensePayments?.length || 0})`}
+          actions={<button className="btn btn-primary btn-sm" disabled={expBalance <= 0.005} onClick={() => setPayExp(true)}>+ Add payment</button>}
+        >
+          <dl className="kv" style={{ marginBottom: 12 }}>
+            <dt>Expenses total</dt><dd>{money(o.expensesTotal)}</dd>
+            <dt>Paid</dt><dd>{money(o.expensePaidTotal || 0)}</dd>
+            <dt className="total">Balance</dt><dd className="total">{money(expBalance)} {o.expensesTotal > 0 && <Badge>{expBalance <= 0.005 ? 'Paid' : (o.expensePaidTotal || 0) > 0 ? 'Partially Paid' : 'Unpaid'}</Badge>}</dd>
+          </dl>
+          <table className="table">
+            <thead><tr><th>Date</th><th>Type</th><th>Method</th><th>Reference</th><th className="right">Amount</th></tr></thead>
+            <tbody>
+              {o.expensePayments?.map((x) => (
+                <tr key={x._id}>
+                  <td>{fdate(x.paymentDate)}</td><td>{x.type}</td><td>{x.method}</td><td>{x.reference || '—'}</td>
+                  <td className="right">{money(x.amount)}</td>
+                </tr>
+              ))}
+              {!o.expensePayments?.length && <tr><td colSpan="5" className="muted">No payments yet.</td></tr>}
+            </tbody>
+          </table>
+          <p className="muted" style={{ marginTop: 8 }}>Payments cannot exceed the balance and are permanent records.</p>
+        </Panel>
+        </div>
       )}
+      {payExp && <ExpensePaymentModal o={o} balance={expBalance} onClose={() => setPayExp(false)} onDone={() => { setPayExp(false); reload(); }} />}
       {addExp && <OrderExpenseModal id={id} onClose={() => setAddExp(false)} onDone={() => { setAddExp(false); reload(); }} />}
       {delExp && (
         <ConfirmDialog
@@ -169,6 +197,48 @@ export default function OrderDetail() {
 }
 
 const ORDER_EXPENSE_LABELS = { return_delivery: 'Return delivery', compensation: 'Customer compensation', repair: 'Repair / rework', other: 'Other' };
+
+const METHODS = ['Cash', 'Bank transfer', 'Cheque', 'Card', 'Online payment', 'Other'];
+
+function ExpensePaymentModal({ o, balance, onClose, onDone }) {
+  const [v, bind] = useForm({ type: (o.expensePaidTotal || 0) > 0 ? 'partial' : 'advance', amount: '', paymentDate: today(), method: 'Cash', reference: '', notes: '' });
+  const [busy, run] = useSubmit();
+  const submit = async (e) => {
+    e.preventDefault();
+    if (await run(() => api(`/orders/${o._id}/expense-payments`, { method: 'POST', body: v }), 'Payment recorded')) onDone();
+  };
+  return (
+    <Modal title={`Pay expenses — ${o.orderNumber}`} onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="muted" style={{ marginBottom: 12 }}>Pending balance: <strong>{money(balance)}</strong></p>
+        <div className="form-grid">
+          <Field label="Payment type">
+            <select {...bind('type')}>
+              <option value="advance">Advance payment</option>
+              <option value="partial">Partial payment</option>
+              <option value="full">Full payment (settles balance)</option>
+            </select>
+          </Field>
+          <Field label="Date"><input type="date" required {...bind('paymentDate')} /></Field>
+          <Field label="Amount (Rs.)">
+            <input type="number" min="0.01" step="0.01" required {...bind('amount')} />
+            <button type="button" className="btn btn-sm" onClick={() => bind('amount').onChange({ target: { value: String(balance) } })}>Use full balance</button>
+          </Field>
+          <Field label="Payment method">
+            <input list="exp-methods" required {...bind('method')} />
+            <datalist id="exp-methods">{METHODS.map((m) => <option key={m} value={m} />)}</datalist>
+          </Field>
+          <Field label="Reference number" span={2}><input {...bind('reference')} /></Field>
+          <Field label="Notes" span={2}><textarea {...bind('notes')} /></Field>
+        </div>
+        <div className="form-foot">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy}>Save payment</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
 function OrderExpenseModal({ id, onClose, onDone }) {
   const [v, bind] = useForm({ type: 'return_delivery', amount: '', notes: '', date: new Date().toISOString().slice(0, 10) });

@@ -6,8 +6,8 @@ import { getSettings } from '../../models/Setting.js';
 import { withTx } from '../../lib/tx.js';
 import { nextSeq, fmt } from '../../lib/counter.js';
 import { logActivity } from '../../lib/activity.js';
-import { round2 } from '../../lib/money.js';
-import { notFound, conflict, AppError } from '../../lib/errors.js';
+import { round2, EPS } from '../../lib/money.js';
+import { notFound, conflict, badRequest, AppError } from '../../lib/errors.js';
 import { num, str, date, oid, isOid } from '../../lib/validate.js';
 import { orderDeleteBlockers } from '../../core/deleteRules.js';
 import { allocateFIFO, sumCost, orderProfit } from '../../core/fifo.js';
@@ -221,8 +221,8 @@ export async function recordDamage(id, body, user) {
 
   return withTx(async (session) => {
     const order = await loadOrder(id, session);
-    if (order.status !== 'Production' && order.status !== 'Completed') {
-      throw conflict(`Damage can be recorded while the order is in Production or Completed (this order is "${order.status}")`);
+    if (!['Production', 'Completed', 'Delivered'].includes(order.status)) {
+      throw conflict(`Damage can be recorded once the order is in Production (this order is "${order.status}")`);
     }
 
     const batches = await Batch.find(batchFilter(order)).session(session).lean();
@@ -243,6 +243,9 @@ export async function recordDamage(id, body, user) {
     );
     order.damageQty += quantity;
     order.damageCost = round2(order.damageCost + cost);
+    // After delivery the profit is already calculated: it is recalculated and the change is logged.
+    const profitBefore = order.status === 'Delivered' ? order.profit.grossProfit : null;
+    if (order.status === 'Delivered') order.profit = reprofit(order);
     await order.save({ session });
     await logActivity(
       {
@@ -250,7 +253,7 @@ export async function recordDamage(id, body, user) {
         entityId: order._id,
         entityRef: order.orderNumber,
         action: 'damage.recorded',
-        message: `Damage Recorded: ${quantity} bottles (${reason}), company loss Rs. ${cost}`,
+        message: `Damage Recorded: ${quantity} bottles (${reason}), company loss Rs. ${cost}${profitBefore !== null ? `. Profit Rs. ${profitBefore} -> Rs. ${order.profit.grossProfit}` : ''}`,
         user,
       },
       session,
@@ -409,8 +412,12 @@ export async function deleteOrderExpense(id, expenseId, user) {
     if (!e) throw notFound('Expense not found');
     const before = order.profit.grossProfit;
     const removed = { type: e.type, amount: e.amount };
+    const newTotal = round2(order.expenses.filter((x) => String(x._id) !== String(expenseId)).reduce((s, x) => s + x.amount, 0));
+    if (order.expensePaidTotal > newTotal + EPS) {
+      throw conflict(`This expense cannot be deleted: Rs. ${order.expensePaidTotal} has already been paid, which is more than the remaining expenses of Rs. ${newTotal}.`);
+    }
     order.expenses.pull({ _id: expenseId });
-    order.expensesTotal = round2(order.expenses.reduce((s, x) => s + x.amount, 0));
+    order.expensesTotal = newTotal;
     order.profit = reprofit(order);
     await order.save({ session });
     await logActivity(
@@ -420,6 +427,45 @@ export async function deleteOrderExpense(id, expenseId, user) {
         entityRef: order.orderNumber,
         action: 'order.expense.deleted',
         message: `Expense deleted: ${removed.type.replace(/_/g, ' ')} Rs. ${removed.amount}. Profit Rs. ${before} -> Rs. ${order.profit.grossProfit}`,
+        user,
+      },
+      session,
+    );
+    return order.toObject();
+  });
+}
+
+/**
+ * Payment for the after-delivery expenses. Same rules as supplier payments: advance / partial / full,
+ * never more than the pending balance, and payments are permanent records.
+ */
+export async function addOrderExpensePayment(id, body, user) {
+  const type = str(body.type, 'Payment type', { required: true, oneOf: ['advance', 'partial', 'full'] });
+  const amount = round2(num(body.amount, 'Amount', { min: 0.01 }));
+  const paymentDate = date(body.paymentDate, 'Payment date');
+  const method = str(body.method, 'Payment method', { required: true, max: 60 });
+  const reference = str(body.reference, 'Reference number', { max: 100 });
+  const notes = str(body.notes, 'Notes', { max: 500 });
+
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    assertStatus(order, 'Delivered', 'Paying an expense after delivery');
+    const balance = round2(order.expensesTotal - order.expensePaidTotal);
+    if (balance <= EPS) throw conflict('There is no unpaid balance on this order\'s expenses');
+    if (amount > balance + EPS) throw badRequest(`Amount exceeds the pending balance (Rs. ${balance})`);
+    if (type === 'full' && Math.abs(amount - balance) > EPS) {
+      throw badRequest(`A full payment must equal the pending balance (Rs. ${balance})`);
+    }
+    order.expensePayments.push({ type, amount, paymentDate, method, reference, notes, recordedBy: user?.name });
+    order.expensePaidTotal = round2(order.expensePaidTotal + amount);
+    await order.save({ session });
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'order.expense.paid',
+        message: `Payment for expenses after delivery: Rs. ${amount} (${type}) via ${method}${reference ? ` ref ${reference}` : ''}. Balance Rs. ${round2(order.expensesTotal - order.expensePaidTotal)}`,
         user,
       },
       session,

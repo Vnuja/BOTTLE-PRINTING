@@ -96,6 +96,7 @@ r.get('/dashboard', h(async (_req, res) => {
           damageCost: { $sum: '$profit.damageCost' },
           deliveryCost: { $sum: '$profit.deliveryCost' },
           expensesTotal: { $sum: '$profit.expensesTotal' },
+          expensesUnpaid: { $sum: { $subtract: [{ $ifNull: ['$expensesTotal', 0] }, { $ifNull: ['$expensePaidTotal', 0] }] } },
           grossProfit: { $sum: '$profit.grossProfit' },
         },
       },
@@ -104,7 +105,7 @@ r.get('/dashboard', h(async (_req, res) => {
   ]);
 
   const byStatus = Object.fromEntries(orderCounts.map((o) => [o._id, o.count]));
-  const p = profitAgg[0] || { orders: 0, sales: 0, bottleCost: 0, printingCost: 0, damageCost: 0, deliveryCost: 0, expensesTotal: 0, grossProfit: 0 };
+  const p = profitAgg[0] || { orders: 0, sales: 0, bottleCost: 0, printingCost: 0, damageCost: 0, deliveryCost: 0, expensesTotal: 0, expensesUnpaid: 0, grossProfit: 0 };
   const damageTotals = damageByReason.reduce((t, d) => ({ quantity: t.quantity + d.quantity, cost: round2(t.cost + d.cost) }), { quantity: 0, cost: 0 });
 
   res.json({
@@ -132,6 +133,7 @@ r.get('/dashboard', h(async (_req, res) => {
         damageCost: round2(p.damageCost),
         deliveryCost: round2(p.deliveryCost),
         expensesTotal: round2(p.expensesTotal),
+        expensesUnpaid: round2(p.expensesUnpaid),
         grossProfit: round2(p.grossProfit),
         profitPct: p.sales > 0 ? round2((p.grossProfit / p.sales) * 100) : 0,
       },
