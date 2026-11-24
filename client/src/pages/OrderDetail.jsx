@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, useAsync } from '../api.js';
 import { PRINT_LABELS, fdate, fdatetime, money, qty } from '../format.js';
-import { Badge, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, StatCard, Timeline, useForm, useSubmit } from '../components/ui.jsx';
+import { Badge, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, StatCard, Timeline, useForm, useSubmit, useToast } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
 
 const FLOW = ['Confirmed', 'Reserved', 'Production', 'Completed', 'Delivered'];
 const NEXT = {
@@ -14,6 +15,10 @@ const NEXT = {
 
 export default function OrderDetail() {
   const { id } = useParams();
+  const nav = useNavigate();
+  const { isAdmin } = useAuth();
+  const toast = useToast();
+  const [confirmDel, setConfirmDel] = useState(false);
   const { data: o, loading, error, reload } = useAsync(() => api(`/orders/${id}`).then((r) => r.data), [id]);
   const [busy, run] = useSubmit();
   const [damage, setDamage] = useState(false);
@@ -33,6 +38,7 @@ export default function OrderDetail() {
     <>
       <PageHeader title={o.orderNumber} subtitle={`Ordered ${fdate(o.orderDate)}${o.bottleType ? ` · ${o.bottleType.name}` : ''}${o.externalRef ? ` · ref ${o.externalRef}` : ''}`}>
         <Badge>{o.status}</Badge>
+        {isAdmin && <button className="btn btn-danger" onClick={() => setConfirmDel(true)}>Delete</button>}
         <Link className="btn" to="/orders">← All orders</Link>
       </PageHeader>
 
@@ -106,6 +112,19 @@ export default function OrderDetail() {
       <Panel title="Order timeline"><Timeline items={o.timeline} /></Panel>
 
       {damage && <DamageModal id={id} onClose={() => setDamage(false)} onDone={() => { setDamage(false); reload(); }} />}
+      {confirmDel && (
+        <ConfirmDialog
+          title={`Delete ${o.orderNumber}?`}
+          onClose={() => setConfirmDel(false)}
+          onConfirm={async () => {
+            await api(`/orders/${id}`, { method: 'DELETE' });
+            toast.success(`${o.orderNumber} deleted`);
+            nav('/orders');
+          }}
+        >
+          This removes the order from every list and total{o.status === 'Reserved' || o.status === 'Production' ? ', and returns its reserved bottles to available stock' : ''}. Completed and delivered orders, and orders with damage records, cannot be deleted.
+        </ConfirmDialog>
+      )}
     </>
   );
 }

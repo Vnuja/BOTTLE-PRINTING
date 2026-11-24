@@ -41,6 +41,10 @@ const schema = new Schema(
     usedQty: { type: Number, default: 0, min: 0 },
     damagedQty: { type: Number, default: 0, min: 0 },
     firstReceivedAt: { type: Date },
+
+    // Safe delete = archive: hidden from every list, search and total, kept in the database.
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String },
   },
   { timestamps: true },
 );

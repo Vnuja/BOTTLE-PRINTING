@@ -1,13 +1,19 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, useAsync } from '../api.js';
 import { EXPENSE_LABELS, fdate, fdatetime, money, qty, today } from '../format.js';
-import { Badge, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, StatCard, Timeline, useForm, useSubmit } from '../components/ui.jsx';
+import { Badge, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, StatCard, Timeline, useForm, useSubmit, useToast } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
 
 const METHODS = ['Cash', 'Bank transfer', 'Cheque', 'Card', 'Online payment', 'Other'];
 
 export default function PurchaseDetail() {
   const { id } = useParams();
+  const nav = useNavigate();
+  const { isAdmin } = useAuth();
+  const toast = useToast();
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [delExpense, setDelExpense] = useState(null);
   const { data: p, loading, error, reload } = useAsync(() => api(`/purchases/${id}`).then((r) => r.data), [id]);
   const [modal, setModal] = useState(null); // 'payment' | 'receipt' | 'replacement' | 'expense'
 
@@ -30,6 +36,7 @@ export default function PurchaseDetail() {
         <Badge>{p.status}</Badge>
         <Badge>{p.paymentStatus}</Badge>
         {p.overdue && <Badge tone="danger">Delivery overdue</Badge>}
+        {isAdmin && <button className="btn btn-danger" onClick={() => setConfirmDel(true)}>Delete</button>}
         <Link className="btn" to="/purchases">← All purchases</Link>
       </PageHeader>
 
@@ -102,15 +109,16 @@ export default function PurchaseDetail() {
 
       <Panel title={`Expenses (${p.expenses.length})`}>
         <table className="table">
-          <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th className="right">Amount</th></tr></thead>
+          <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th className="right">Amount</th>{isAdmin && <th />}</tr></thead>
           <tbody>
             {p.expenses.map((x) => (
               <tr key={x._id}>
                 <td>{fdate(x.date)}</td><td>{EXPENSE_LABELS[x.type]}</td><td>{x.notes || '—'}</td>
                 <td className="right">{money(x.amount)}</td>
+                {isAdmin && <td className="right"><button className="btn btn-sm btn-danger" onClick={() => setDelExpense(x)}>Delete</button></td>}
               </tr>
             ))}
-            {p.expenses.length === 0 && <tr><td colSpan="4" className="muted">No additional expenses.</td></tr>}
+            {p.expenses.length === 0 && <tr><td colSpan={isAdmin ? 5 : 4} className="muted">No additional expenses.</td></tr>}
           </tbody>
         </table>
       </Panel>
@@ -138,6 +146,33 @@ export default function PurchaseDetail() {
       {modal === 'payment' && <PaymentModal p={p} onClose={() => setModal(null)} onDone={done} />}
       {(modal === 'receipt' || modal === 'replacement') && <ReceiptModal p={p} replacement={modal === 'replacement'} onClose={() => setModal(null)} onDone={done} />}
       {modal === 'expense' && <ExpenseModal p={p} onClose={() => setModal(null)} onDone={done} />}
+      {delExpense && (
+        <ConfirmDialog
+          title="Delete this expense?"
+          onClose={() => setDelExpense(null)}
+          onConfirm={async () => {
+            await api(`/purchases/${id}/expenses/${delExpense._id}`, { method: 'DELETE' });
+            toast.success('Expense deleted');
+            setDelExpense(null);
+            reload();
+          }}
+        >
+          <strong>{EXPENSE_LABELS[delExpense.type]}</strong> ({money(delExpense.amount)}) will be removed from what you owe the supplier and from the batch cost and unit cost. Undelivered orders using this batch are re-costed; delivered orders keep their final profit. The change is kept in the batch cost history. It is refused if you have already paid more than the new payable amount.
+        </ConfirmDialog>
+      )}
+      {confirmDel && (
+        <ConfirmDialog
+          title={`Delete ${p.purchaseNumber}?`}
+          onClose={() => setConfirmDel(false)}
+          onConfirm={async () => {
+            await api(`/purchases/${id}`, { method: 'DELETE' });
+            toast.success(`${p.purchaseNumber} deleted`);
+            nav('/purchases');
+          }}
+        >
+          This removes the purchase order and its batch from every list and total. It is only allowed when nothing has been paid, received or used.
+        </ConfirmDialog>
+      )}
     </>
   );
 }

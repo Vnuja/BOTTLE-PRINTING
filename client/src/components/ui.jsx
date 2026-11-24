@@ -79,6 +79,32 @@ export function Modal({ title, onClose, children, wide }) {
   );
 }
 
+/** Confirmation before a destructive action. onConfirm may throw: the message stays in the dialog. */
+export function ConfirmDialog({ title, children, confirmLabel = 'Delete', onConfirm, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const go = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      await onConfirm();
+    } catch (e) {
+      setErr(e.message || 'Something went wrong');
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={title} onClose={busy ? () => {} : onClose}>
+      <div style={{ lineHeight: 1.5 }}>{children}</div>
+      {err && <div className="alert alert-danger" style={{ marginTop: 12 }}><span>{err}</span></div>}
+      <div className="form-foot">
+        <button type="button" className="btn" disabled={busy} onClick={onClose} autoFocus>Cancel</button>
+        <button type="button" className="btn btn-danger" disabled={busy} onClick={go}>{busy ? 'Deleting…' : confirmLabel}</button>
+      </div>
+    </Modal>
+  );
+}
+
 // ---- form helpers --------------------------------------------------------
 export const Field = ({ label, hint, children, span }) => (
   <label className={`field ${span ? `span-${span}` : ''}`}>

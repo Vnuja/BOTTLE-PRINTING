@@ -6,12 +6,14 @@ import { Payment } from '../../models/Payment.js';
 import { Supplier } from '../../models/Supplier.js';
 import { BottleType } from '../../models/BottleType.js';
 import { Activity } from '../../models/Activity.js';
+import { Order } from '../../models/Order.js';
 import { withTx } from '../../lib/tx.js';
 import { nextSeq, fmt } from '../../lib/counter.js';
 import { logActivity } from '../../lib/activity.js';
 import { round2, round6, EPS } from '../../lib/money.js';
 import { notFound, badRequest, conflict } from '../../lib/errors.js';
 import { num, str, date, oid, isOid } from '../../lib/validate.js';
+import { purchaseDeleteBlockers } from '../../core/deleteRules.js';
 import { applyReceipt, derivePaymentStatus, outstandingQty } from '../../core/purchaseState.js';
 import { escapeRegex, pageParams, sortParam } from '../../lib/query.js';
 import { stockOf } from '../../core/fifo.js';
@@ -51,7 +53,7 @@ const sumExpenses = (list) => round2(list.reduce((s, e) => s + e.amount, 0));
 
 async function loadPurchase(id, session) {
   oid(id, 'Purchase id');
-  const p = await Purchase.findById(id).session(session);
+  const p = await Purchase.findOne({ _id: id, deletedAt: null }).session(session);
   if (!p) throw notFound('Purchase not found');
   return p;
 }
@@ -59,7 +61,7 @@ async function loadPurchase(id, session) {
 // ---------------------------------------------------------------- queries
 
 export async function listPurchases(q) {
-  const filter = {};
+  const filter = { deletedAt: null };
   if (q.status) filter.status = q.status;
   if (q.paymentStatus) filter.paymentStatus = q.paymentStatus;
   if (isOid(q.supplier || '')) filter.supplier = q.supplier;
@@ -95,7 +97,7 @@ export async function listPurchases(q) {
 
 export async function getPurchase(id) {
   oid(id, 'Purchase id');
-  const p = await Purchase.findById(id)
+  const p = await Purchase.findOne({ _id: id, deletedAt: null })
     .populate('supplier')
     .populate('bottleType', 'name')
     .populate('batch')
@@ -270,6 +272,64 @@ export async function addExpense(id, body, user) {
   });
 }
 
+/**
+ * Removes an expense (administrators only, via the route). It is taken out of the batch cost and
+ * unit cost exactly as it was added: the change is appended to costHistory and the activity log,
+ * undelivered orders are re-costed, delivered orders keep their final profit.
+ * Refused if supplier payments already exceed the new (lower) payable amount.
+ */
+export async function deleteExpense(id, expenseId, user) {
+  oid(expenseId, 'Expense id');
+  return withTx(async (session) => {
+    const p = await loadPurchase(id, session);
+    const e = p.expenses.id(expenseId);
+    if (!e) throw notFound('Expense not found');
+    const removed = { type: e.type, amount: e.amount };
+
+    const expensesTotal = round2(sumExpenses(p.expenses.filter((x) => String(x._id) !== String(expenseId))));
+    const totalPayable = round2(p.bottleCost + expensesTotal);
+    if (p.paidTotal > totalPayable + EPS) {
+      throw conflict(
+        `This expense cannot be deleted: Rs. ${p.paidTotal} has already been paid, which is more than the new payable amount of Rs. ${totalPayable}.`,
+      );
+    }
+    p.expenses.pull({ _id: expenseId });
+    p.expensesTotal = expensesTotal;
+    p.totalPayable = totalPayable;
+    p.paymentStatus = derivePaymentStatus(p.totalPayable, p.paidTotal);
+    await p.save({ session });
+
+    const batch = await Batch.findById(p.batch).session(session).lean();
+    if (!batch) throw notFound('Batch not found for this purchase');
+    const finalCost = round2(batch.bottleCost + expensesTotal);
+    const unitCost = round6(finalCost / batch.purchasedQty);
+    const label = removed.type.replace(/_/g, ' ');
+    await Batch.updateOne(
+      { _id: batch._id },
+      {
+        $set: { expensesTotal, finalCost, unitCost },
+        $push: {
+          costHistory: { at: new Date(), reason: `Expense deleted: ${label}`, amount: -removed.amount, expensesTotal, finalCost, unitCost, by: user.name },
+        },
+      },
+      { session },
+    );
+    const recosted = await repriceOpenOrders(batch._id, unitCost, batch.batchNumber, user, session);
+    await logActivity(
+      {
+        entityType: 'purchase',
+        entityId: p._id,
+        entityRef: p.purchaseNumber,
+        action: 'expense.deleted',
+        message: `Expense deleted: ${label} Rs. ${removed.amount}. ${batch.batchNumber} cost is now Rs. ${finalCost}, unit cost Rs. ${unitCost} (was Rs. ${batch.unitCost})${recosted ? `; ${recosted} undelivered order(s) re-costed` : ''}`,
+        user,
+      },
+      session,
+    );
+    return p.toObject();
+  });
+}
+
 export async function addPayment(id, body, user) {
   const type = str(body.type, 'Payment type', { required: true, oneOf: ['advance', 'partial', 'full'] });
   const amount = round2(num(body.amount, 'Amount', { min: 0.01 }));
@@ -357,5 +417,33 @@ export async function addReceipt(id, body, user) {
       );
     }
     return p.toObject();
+  });
+}
+
+/**
+ * Safe delete (archive). Only a purchase with no money paid, nothing received and no order
+ * using its batch can go - otherwise stock, supplier balances and profit would change.
+ * The purchase and its batch are hidden everywhere but kept in the database and the log.
+ */
+export async function deletePurchase(id, user) {
+  return withTx(async (session) => {
+    const p = await loadPurchase(id, session);
+    const [payments, receipts, orders, batch] = await Promise.all([
+      Payment.countDocuments({ purchase: p._id }).session(session),
+      Receipt.countDocuments({ purchase: p._id }).session(session),
+      p.batch ? Order.countDocuments({ 'allocations.batch': p.batch, deletedAt: null }).session(session) : 0,
+      p.batch ? Batch.findById(p.batch).session(session).lean() : null,
+    ]);
+    const blockers = purchaseDeleteBlockers({ purchase: p, payments, receipts, orders, batch });
+    if (blockers.length) throw conflict(`${p.purchaseNumber} cannot be deleted: ${blockers.join('; ')}.`);
+
+    const stamp = { deletedAt: new Date(), deletedBy: user?.name || 'unknown' };
+    await Purchase.updateOne({ _id: p._id }, { $set: stamp }, { session });
+    if (p.batch) await Batch.updateOne({ _id: p.batch }, { $set: stamp }, { session });
+    await logActivity(
+      { entityType: 'purchase', entityId: p._id, entityRef: p.purchaseNumber, action: 'purchase.deleted', message: `Purchase ${p.purchaseNumber} deleted (archived) with its batch`, user },
+      session,
+    );
+    return { _id: p._id, purchaseNumber: p.purchaseNumber };
   });
 }

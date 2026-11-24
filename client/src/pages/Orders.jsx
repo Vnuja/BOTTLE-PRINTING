@@ -3,10 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { api, useAsync } from '../api.js';
 import { PRINT_LABELS, fdate, money, qty, today } from '../format.js';
 import DataTable, { sortHandlers } from '../components/DataTable.jsx';
-import { Badge, ErrorBox, Field, Modal, PageHeader, Panel, useForm, useSubmit, useToast } from '../components/ui.jsx';
+import { Badge, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Panel, useForm, useSubmit, useToast } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
 
 export default function Orders() {
   const nav = useNavigate();
+  const { isAdmin } = useAuth();
+  const toast = useToast();
+  const [del, setDel] = useState(null);
   const [q, setQ] = useState({ page: 1, sort: 'orderDate', order: 'desc', q: '', status: '', printType: '' });
   const [creating, setCreating] = useState(false);
   const { data, loading, error, reload } = useAsync(() => api('/orders', { params: { ...q, limit: 25 } }), [JSON.stringify(q)]);
@@ -23,6 +27,7 @@ export default function Orders() {
     { key: 'printingCost', label: 'Printing cost', sortable: true, align: 'right', render: (r) => money(r.printingCost) },
     { key: 'status', label: 'Status', sortable: true, render: (r) => <Badge>{r.status}</Badge> },
     { key: 'profit', label: 'Gross profit', align: 'right', render: (r) => (r.profit ? money(r.profit.grossProfit) : '—') },
+    ...(isAdmin ? [{ key: 'del', label: '', align: 'right', render: (r) => <button className="btn btn-sm btn-danger" onClick={(e) => { e.stopPropagation(); setDel(r); }}>Delete</button> }] : []),
   ];
 
   return (
@@ -46,6 +51,20 @@ export default function Orders() {
         <DataTable columns={columns} rows={data?.data} loading={loading} meta={data?.meta} {...h}
           onRowClick={(r) => nav(`/orders/${r._id}`)} empty="No orders yet." />
       </Panel>
+      {del && (
+        <ConfirmDialog
+          title={`Delete ${del.orderNumber}?`}
+          onClose={() => setDel(null)}
+          onConfirm={async () => {
+            await api(`/orders/${del._id}`, { method: 'DELETE' });
+            toast.success(`${del.orderNumber} deleted`);
+            setDel(null);
+            reload();
+          }}
+        >
+          This removes the order from every list and total{del.status === 'Reserved' || del.status === 'Production' ? ', and returns its reserved bottles to available stock' : ''}. Completed and delivered orders, and orders with damage records, cannot be deleted.
+        </ConfirmDialog>
+      )}
       {creating && <NewOrder onClose={() => setCreating(false)} onDone={(o) => nav(`/orders/${o._id}`)} />}
     </>
   );

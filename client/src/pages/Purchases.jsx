@@ -3,10 +3,14 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, useAsync } from '../api.js';
 import { EXPENSE_LABELS, fdate, money, qty, today } from '../format.js';
 import DataTable, { sortHandlers } from '../components/DataTable.jsx';
-import { Badge, ErrorBox, Field, Modal, PageHeader, Panel, useForm, useSubmit } from '../components/ui.jsx';
+import { Badge, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Panel, useForm, useSubmit, useToast } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
 
 export default function Purchases() {
   const nav = useNavigate();
+  const { isAdmin } = useAuth();
+  const toast = useToast();
+  const [del, setDel] = useState(null);
   const [params] = useSearchParams();
   const [q, setQ] = useState({ page: 1, sort: 'purchaseDate', order: 'desc', q: params.get('q') || '', status: '', paymentStatus: '', supplier: '' });
   const [creating, setCreating] = useState(false);
@@ -29,6 +33,7 @@ export default function Purchases() {
       key: 'expectedDeliveryDate', label: 'Expected', sortable: true,
       render: (r) => (<>{fdate(r.expectedDeliveryDate)} {r.overdue && <Badge tone="danger">Overdue</Badge>}</>),
     },
+    ...(isAdmin ? [{ key: 'del', label: '', align: 'right', render: (r) => <button className="btn btn-sm btn-danger" onClick={(e) => { e.stopPropagation(); setDel(r); }}>Delete</button> }] : []),
   ];
 
   return (
@@ -56,6 +61,20 @@ export default function Purchases() {
         <DataTable columns={columns} rows={data?.data} loading={loading} meta={data?.meta} {...h}
           onRowClick={(r) => nav(`/purchases/${r._id}`)} empty="No purchases yet. Create your first purchase order." />
       </Panel>
+      {del && (
+        <ConfirmDialog
+          title={`Delete ${del.purchaseNumber}?`}
+          onClose={() => setDel(null)}
+          onConfirm={async () => {
+            await api(`/purchases/${del._id}`, { method: 'DELETE' });
+            toast.success(`${del.purchaseNumber} deleted`);
+            setDel(null);
+            reload();
+          }}
+        >
+          This removes the purchase order and its empty batch from every list and total. It is only allowed when nothing has been paid, received or used.
+        </ConfirmDialog>
+      )}
       {creating && <NewPurchase onClose={() => setCreating(false)} onDone={(p) => nav(`/purchases/${p._id}`)} />}
     </>
   );

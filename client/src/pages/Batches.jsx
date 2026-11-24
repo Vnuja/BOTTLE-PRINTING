@@ -3,10 +3,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, useAsync } from '../api.js';
 import { fdate, money, qty } from '../format.js';
 import DataTable, { sortHandlers } from '../components/DataTable.jsx';
-import { ErrorBox, PageHeader, Panel } from '../components/ui.jsx';
+import { ConfirmDialog, ErrorBox, PageHeader, Panel, useToast } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
 
 export default function Batches() {
   const [params] = useSearchParams();
+  const { isAdmin } = useAuth();
+  const toast = useToast();
+  const [del, setDel] = useState(null);
   const [q, setQ] = useState({ page: 1, sort: 'purchaseDate', order: 'asc', q: params.get('q') || '', inStock: '', supplier: '' });
   const suppliers = useAsync(() => api('/suppliers').then((r) => r.data), []);
   const { data, loading, error, reload } = useAsync(() => api('/batches', { params: { ...q, limit: 25 } }), [JSON.stringify(q)]);
@@ -25,11 +29,12 @@ export default function Batches() {
     { key: 'remaining', label: 'Remaining', align: 'right', render: (r) => qty(r.stock.remaining) },
     { key: 'finalCost', label: 'Batch cost', sortable: true, align: 'right', render: (r) => money(r.finalCost) },
     { key: 'unitCost', label: 'Unit cost', sortable: true, align: 'right', render: (r) => money(r.unitCost) },
+    ...(isAdmin ? [{ key: 'del', label: '', align: 'right', render: (r) => <button className="btn btn-sm btn-danger" onClick={(e) => { e.stopPropagation(); setDel(r); }}>Delete</button> }] : []),
   ];
 
   return (
     <>
-      <PageHeader title="Inventory batches" subtitle="Every purchase is its own FIFO batch with a permanent unit cost. Oldest batch is reserved first." />
+      <PageHeader title="Inventory batches" subtitle="Every purchase is its own FIFO batch with its own unit cost (all purchase expenses included). Oldest batch is reserved first." />
       <Panel>
         <div className="filters">
           <input placeholder="Search batch or supplier…" value={q.q} onChange={(e) => setQ((s) => ({ ...s, page: 1, q: e.target.value }))} />
@@ -45,6 +50,20 @@ export default function Batches() {
         <ErrorBox error={error} onRetry={reload} />
         <DataTable columns={columns} rows={data?.data} loading={loading} meta={data?.meta} {...h} empty="No batches yet. A batch is created with every purchase." />
       </Panel>
+      {del && (
+        <ConfirmDialog
+          title={`Delete ${del.batchNumber}?`}
+          onClose={() => setDel(null)}
+          onConfirm={async () => {
+            await api(`/batches/${del._id}`, { method: 'DELETE' });
+            toast.success(`${del.batchNumber} and purchase ${del.purchase?.purchaseNumber} deleted`);
+            setDel(null);
+            reload();
+          }}
+        >
+          A batch exists only with its purchase, so this also deletes purchase <strong>{del.purchase?.purchaseNumber}</strong>. It is only allowed when nothing has been paid, received or used.
+        </ConfirmDialog>
+      )}
     </>
   );
 }

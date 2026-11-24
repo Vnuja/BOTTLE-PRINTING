@@ -18,9 +18,9 @@ r.get('/search', h(async (req, res) => {
   const suppliers = await Supplier.find({ name: rx }).limit(5).lean();
   const supplierIds = suppliers.map((s) => s._id);
   const [purchases, orders, batches] = await Promise.all([
-    Purchase.find({ $or: [{ purchaseNumber: rx }, { notes: rx }, { supplier: { $in: supplierIds } }] }).sort({ purchaseDate: -1 }).limit(6).populate('supplier', 'name').lean(),
-    Order.find({ $or: [{ orderNumber: rx }, { notes: rx }, { externalRef: rx }] }).sort({ orderDate: -1 }).limit(6).lean(),
-    Batch.find({ $or: [{ batchNumber: rx }, { supplier: { $in: supplierIds } }] }).sort({ purchaseDate: -1 }).limit(6).populate('purchase', 'purchaseNumber').lean(),
+    Purchase.find({ deletedAt: null, $or: [{ purchaseNumber: rx }, { notes: rx }, { supplier: { $in: supplierIds } }] }).sort({ purchaseDate: -1 }).limit(6).populate('supplier', 'name').lean(),
+    Order.find({ deletedAt: null, $or: [{ orderNumber: rx }, { notes: rx }, { externalRef: rx }] }).sort({ orderDate: -1 }).limit(6).lean(),
+    Batch.find({ deletedAt: null, $or: [{ batchNumber: rx }, { supplier: { $in: supplierIds } }] }).sort({ purchaseDate: -1 }).limit(6).populate('purchase', 'purchaseNumber').lean(),
   ]);
   res.json({
     data: [

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { h } from '../../lib/errors.js';
+import { requireRole } from '../../middleware/auth.js';
 import * as svc from './orders.service.js';
 
 const r = Router();
@@ -11,6 +12,7 @@ r.post('/', h(async (req, res) => {
 }));
 r.get('/:id', h(async (req, res) => res.json({ data: await svc.getOrder(req.params.id) })));
 r.patch('/:id', h(async (req, res) => res.json({ data: await svc.updateOrderNotes(req.params.id, req.body, req.user) })));
+r.delete('/:id', requireRole('admin'), h(async (req, res) => res.json({ data: await svc.deleteOrder(req.params.id, req.user) })));
 r.post('/:id/reserve', h(async (req, res) => res.json({ data: await svc.reserveOrder(req.params.id, req.user) })));
 r.post('/:id/start-production', h(async (req, res) => res.json({ data: await svc.startProduction(req.params.id, req.user) })));
 r.post('/:id/damage', h(async (req, res) => res.status(201).json({ data: await svc.recordDamage(req.params.id, req.body, req.user) })));

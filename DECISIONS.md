@@ -19,6 +19,7 @@ Your business rules were implemented as written. Where the spec was silent or tw
 | 11 | Payments | Cannot exceed the pending balance. "Full payment" must equal the balance. Payable = bottle cost + all expenses. |
 | 12 | Receiving | Rejected bottles are either "replacement expected" (stays Partial until replaced) or written off. Purchase is **Completed** when nothing is outstanding and no replacement is pending. |
 | 13 | Records | Payments, receipts, damage and activity are never edited or deleted. |
+| 14 | **Delete (decided by you: safe delete + archive)** | Administrators only, with a confirmation dialog and an activity-log entry. **Purchase / Batch** (deleting a batch deletes its purchase): only if nothing is paid, received or used. **Order**: only while Confirmed, Reserved or in Production with no damage recorded; reserved bottles return to available stock. Completed or Delivered orders and orders with damage are kept. **Supplier / Bottle type**: deleted only if unused, otherwise deactivate. Deleted purchases, batches and orders are archived (hidden from lists, search, dashboard and stock totals, kept in the database). Payments, receipts and damage records have no delete button. **Expenses can be deleted** (decided by you): the expense leaves the payable amount, batch cost and unit cost, undelivered orders are re-costed, delivered orders keep their profit, and it is logged in the cost history; refused if payments already exceed the new payable amount. |
 
 ## B. Additions beyond your spec (needed to run it; remove if you disagree)
 - **Login with roles** (Administrator / Operator). Your spec mentions an administrator for printing prices, which needs accounts.
@@ -33,7 +34,7 @@ An expense added after some bottles were already delivered is spread over the wh
 ## C. Gaps from my review that are NOT built (need your decision first)
 1. Stock adjustments / physical stock count (loss, theft, found stock).
 2. Supplier refunds / credit notes for rejected goods.
-3. Cancel / amend an order and release its reservation.
+3. Amend an order, or cancel one that is already Completed or Delivered (deleting an order before completion is now built and releases its reservation).
 4. Partial reservation or backorder when stock is short.
 5. Customer name and due date on orders (notes field only for now).
 6. Damage that happens before / after printing (wasted print cost).
@@ -43,4 +44,4 @@ An expense added after some bottles were already delivered is spread over the wh
 ## D. Technical deviations from what I said earlier
 - Money is stored as numbers rounded to 2 decimals (unit cost to 6), **not** Decimal128.
 - Plain JavaScript, not TypeScript.
-- Server tests (17) pass here. The API and UI could not be run in my workspace (no package install / no MongoDB), so **first run on your machine is the first integration test** — tell me about any error and I will fix it.
+- Server tests (19) pass here. The API and UI could not be run in my workspace (no package install / no MongoDB), so **first run on your machine is the first integration test** — tell me about any error and I will fix it.

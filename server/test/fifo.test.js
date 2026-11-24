@@ -90,3 +90,19 @@ test('re-pricing after a later expense changes only that batch\'s lines and keep
   assert.equal(sumCost(next), 100600 + 25100);
   assert.equal(allocs[0].cost, 100200); // input not mutated
 });
+
+import { purchaseDeleteBlockers, orderDeleteBlockers } from '../src/core/deleteRules.js';
+
+test('purchase delete is blocked by payments, receipts, stock or orders', () => {
+  assert.deepEqual(purchaseDeleteBlockers({ purchase: { paidTotal: 0, receiptCount: 0 } }), []);
+  assert.equal(purchaseDeleteBlockers({ purchase: { paidTotal: 100 } }).length, 1);
+  assert.equal(purchaseDeleteBlockers({ purchase: { receiptCount: 1 }, receipts: 1, batch: { acceptedQty: 5 } }).length, 2);
+  assert.equal(purchaseDeleteBlockers({ purchase: {}, orders: 2 }).length, 1);
+});
+
+test('order delete is allowed only before completion and without damage', () => {
+  for (const status of ['Confirmed', 'Reserved', 'Production']) assert.deepEqual(orderDeleteBlockers({ order: { status } }), []);
+  assert.equal(orderDeleteBlockers({ order: { status: 'Completed' } }).length, 1);
+  assert.equal(orderDeleteBlockers({ order: { status: 'Delivered' } }).length, 1);
+  assert.equal(orderDeleteBlockers({ order: { status: 'Production' }, damageRecords: 1 }).length, 1);
+});

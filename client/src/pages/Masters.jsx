@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, useAsync } from '../api.js';
-import { Badge, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, useForm, useSubmit } from '../components/ui.jsx';
+import { Badge, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, useForm, useSubmit, useToast } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
 
 const CONFIG = {
   suppliers: { label: 'Supplier', path: '/suppliers', extra: [['phone', 'Phone'], ['email', 'Email'], ['address', 'Address'], ['notes', 'Notes']] },
@@ -11,7 +12,7 @@ export default function Masters() {
   const [tab, setTab] = useState('suppliers');
   return (
     <>
-      <PageHeader title="Suppliers & bottle types" subtitle="Master data used by purchases and orders. Records are deactivated, never deleted." />
+      <PageHeader title="Suppliers & bottle types" subtitle="Master data used by purchases and orders. Unused records can be deleted; records already used by purchases can only be deactivated." />
       <div className="row gap" style={{ marginBottom: 12 }}>
         {Object.entries(CONFIG).map(([k, c]) => (
           <button key={k} className={`btn ${tab === k ? 'btn-primary' : ''}`} onClick={() => setTab(k)}>{c.label}s</button>
@@ -26,6 +27,9 @@ function MasterList({ cfg }) {
   const { data, loading, error, reload } = useAsync(() => api(cfg.path, { params: { all: 'true' } }).then((r) => r.data), [cfg.path]);
   const [edit, setEdit] = useState(null); // null | {} (new) | record
   const [, run] = useSubmit();
+  const { isAdmin } = useAuth();
+  const toast = useToast();
+  const [del, setDel] = useState(null);
 
   const toggle = async (r) => {
     if (await run(() => api(`${cfg.path}/${r._id}`, { method: 'PUT', body: { active: !r.active } }))) reload();
@@ -46,7 +50,8 @@ function MasterList({ cfg }) {
                 <td><Badge tone={r.active ? 'ok' : 'neutral'}>{r.active ? 'Active' : 'Inactive'}</Badge></td>
                 <td className="right">
                   <button className="btn btn-sm" onClick={() => setEdit(r)}>Edit</button>{' '}
-                  <button className="btn btn-sm" onClick={() => toggle(r)}>{r.active ? 'Deactivate' : 'Activate'}</button>
+                  <button className="btn btn-sm" onClick={() => toggle(r)}>{r.active ? 'Deactivate' : 'Activate'}</button>{' '}
+                  {isAdmin && <button className="btn btn-sm btn-danger" onClick={() => setDel(r)}>Delete</button>}
                 </td>
               </tr>
             ))}
@@ -54,6 +59,20 @@ function MasterList({ cfg }) {
           </tbody>
         </table>
       </div>
+      {del && (
+        <ConfirmDialog
+          title={`Delete ${del.name}?`}
+          onClose={() => setDel(null)}
+          onConfirm={async () => {
+            await api(`${cfg.path}/${del._id}`, { method: 'DELETE' });
+            toast.success(`${del.name} deleted`);
+            setDel(null);
+            reload();
+          }}
+        >
+          This permanently deletes the {cfg.label.toLowerCase()}. If it is used by any purchase it cannot be deleted; deactivate it instead.
+        </ConfirmDialog>
+      )}
       {edit && <MasterForm cfg={cfg} record={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); reload(); }} />}
     </Panel>
   );

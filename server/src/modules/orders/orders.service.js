@@ -9,6 +9,7 @@ import { logActivity } from '../../lib/activity.js';
 import { round2 } from '../../lib/money.js';
 import { notFound, conflict, AppError } from '../../lib/errors.js';
 import { num, str, date, oid, isOid } from '../../lib/validate.js';
+import { orderDeleteBlockers } from '../../core/deleteRules.js';
 import { allocateFIFO, sumCost, orderProfit } from '../../core/fifo.js';
 import { escapeRegex, pageParams, sortParam } from '../../lib/query.js';
 
@@ -29,7 +30,7 @@ const AVAILABLE_EXPR = (qty) => ({
 
 async function loadOrder(id, session) {
   oid(id, 'Order id');
-  const o = await Order.findById(id).session(session);
+  const o = await Order.findOne({ _id: id, deletedAt: null }).session(session);
   if (!o) throw notFound('Order not found');
   return o;
 }
@@ -41,7 +42,7 @@ function assertStatus(order, expected, action) {
 }
 
 const batchFilter = (order) => {
-  const f = { acceptedQty: { $gt: 0 } };
+  const f = { acceptedQty: { $gt: 0 }, deletedAt: null };
   if (order.bottleType) f.bottleType = order.bottleType;
   return f;
 };
@@ -49,7 +50,7 @@ const batchFilter = (order) => {
 // ---------------------------------------------------------------- queries
 
 export async function listOrders(q) {
-  const filter = {};
+  const filter = { deletedAt: null };
   if (q.status) filter.status = q.status;
   if (q.printType) filter.printType = q.printType;
   if (q.from || q.to) {
@@ -76,7 +77,7 @@ export async function listOrders(q) {
 
 export async function getOrder(id) {
   oid(id, 'Order id');
-  const order = await Order.findById(id).populate('bottleType', 'name').lean();
+  const order = await Order.findOne({ _id: id, deletedAt: null }).populate('bottleType', 'name').lean();
   if (!order) throw notFound('Order not found');
   const [damage, timeline] = await Promise.all([
     DamageRecord.find({ order: id }).sort({ createdAt: 1 }).lean(),
@@ -305,5 +306,41 @@ export async function deliverOrder(id, user) {
       session,
     );
     return order.toObject();
+  });
+}
+
+/**
+ * Safe delete (archive). Allowed while the order is Confirmed, Reserved or in Production with no
+ * damage recorded. Reserved bottles go back to available stock. Completed / Delivered orders and
+ * orders with damage records are kept, because their stock use, damage and profit are history.
+ */
+export async function deleteOrder(id, user) {
+  return withTx(async (session) => {
+    const order = await loadOrder(id, session);
+    const damageRecords = await DamageRecord.countDocuments({ order: order._id }).session(session);
+    const blockers = orderDeleteBlockers({ order, damageRecords });
+    if (blockers.length) throw conflict(`${order.orderNumber} cannot be deleted: ${blockers.join('; ')}.`);
+
+    let released = 0;
+    if (order.status === 'Reserved' || order.status === 'Production') {
+      for (const a of order.allocations) {
+        const r = await Batch.updateOne({ _id: a.batch, reservedQty: { $gte: a.qty } }, { $inc: { reservedQty: -a.qty } }, { session });
+        if (r.modifiedCount !== 1) throw conflict('Stock changed while releasing the reservation. Please try again.');
+        released += a.qty;
+      }
+    }
+    await Order.updateOne({ _id: order._id }, { $set: { deletedAt: new Date(), deletedBy: user?.name || 'unknown' } }, { session });
+    await logActivity(
+      {
+        entityType: 'order',
+        entityId: order._id,
+        entityRef: order.orderNumber,
+        action: 'order.deleted',
+        message: `Order ${order.orderNumber} deleted (archived)${released ? `; ${released} reserved bottles released back to available stock` : ''}`,
+        user,
+      },
+      session,
+    );
+    return { _id: order._id, orderNumber: order.orderNumber, released };
   });
 }

@@ -61,6 +61,10 @@ const schema = new Schema(
     completedAt: Date,
     deliveredAt: Date,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+
+    // Safe delete = archive: hidden from every list, search and total, kept in the database.
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String },
   },
   { timestamps: true },
 );

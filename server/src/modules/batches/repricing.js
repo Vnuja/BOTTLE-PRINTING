@@ -17,6 +17,7 @@ export async function repriceOpenOrders(batchId, unitCost, batchNumber, user, se
 
   const orders = await Order.find({
     status: { $ne: 'Delivered' },
+    deletedAt: null,
     $or: [{ 'allocations.batch': batchId }, { _id: { $in: damageOrderIds } }],
   }).session(session);
   if (orders.length === 0) return 0;

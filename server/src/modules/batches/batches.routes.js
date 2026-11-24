@@ -6,6 +6,8 @@ import { oid, isOid } from '../../lib/validate.js';
 import { escapeRegex, pageParams, sortParam } from '../../lib/query.js';
 import { stockOf } from '../../core/fifo.js';
 import { Supplier } from '../../models/Supplier.js';
+import { requireRole } from '../../middleware/auth.js';
+import { deletePurchase } from '../purchases/purchases.service.js';
 
 const r = Router();
 
@@ -14,7 +16,7 @@ const view = (b) => ({ ...b, stock: stockOf(b) });
 // Batch history: purchased / reserved / available / used / damaged / remaining, cost, date, supplier.
 r.get('/', h(async (req, res) => {
   const q = req.query;
-  const filter = {};
+  const filter = { deletedAt: null };
   if (isOid(q.supplier || '')) filter.supplier = q.supplier;
   if (isOid(q.bottleType || '')) filter.bottleType = q.bottleType;
   if (q.q) {
@@ -34,9 +36,9 @@ r.get('/', h(async (req, res) => {
 
 r.get('/:id', h(async (req, res) => {
   oid(req.params.id, 'Batch id');
-  const b = await Batch.findById(req.params.id).populate('supplier', 'name').populate('bottleType', 'name').populate('purchase', 'purchaseNumber').lean();
+  const b = await Batch.findOne({ _id: req.params.id, deletedAt: null }).populate('supplier', 'name').populate('bottleType', 'name').populate('purchase', 'purchaseNumber').lean();
   if (!b) throw notFound('Batch not found');
-  const orders = await Order.find({ 'allocations.batch': b._id })
+  const orders = await Order.find({ 'allocations.batch': b._id, deletedAt: null })
     .select('orderNumber status quantity allocations orderDate')
     .sort({ orderDate: 1 })
     .lean();
@@ -52,6 +54,15 @@ r.get('/:id', h(async (req, res) => {
       })),
     },
   });
+}));
+
+// A batch exists only with its purchase, so deleting a batch deletes (archives) that purchase
+// under exactly the same safety rules.
+r.delete('/:id', requireRole('admin'), h(async (req, res) => {
+  oid(req.params.id, 'Batch id');
+  const b = await Batch.findOne({ _id: req.params.id, deletedAt: null }).select('purchase').lean();
+  if (!b) throw notFound('Batch not found');
+  res.json({ data: await deletePurchase(b.purchase, req.user) });
 }));
 
 export default r;

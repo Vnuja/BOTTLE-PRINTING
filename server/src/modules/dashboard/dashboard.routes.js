@@ -14,6 +14,7 @@ const r = Router();
 
 async function stockSummary() {
   const [s] = await Batch.aggregate([
+    { $match: { deletedAt: null } },
     {
       $group: {
         _id: null,
@@ -44,7 +45,7 @@ async function stockSummary() {
 async function buildAlerts() {
   const settings = await getSettings(null);
   const stock = await stockSummary();
-  const open = await Purchase.find({ $or: [{ status: { $ne: 'Completed' } }, { replacementPending: { $gt: 0 } }, { paymentStatus: { $ne: 'Paid' } }] })
+  const open = await Purchase.find({ deletedAt: null, $or: [{ status: { $ne: 'Completed' } }, { replacementPending: { $gt: 0 } }, { paymentStatus: { $ne: 'Paid' } }] })
     .populate('supplier', 'name')
     .lean();
   const alerts = [];
@@ -80,11 +81,11 @@ r.get('/dashboard', h(async (_req, res) => {
   const [stock, alerts, openPurchases, orderCounts, damageByReason, profitAgg, recent] = await Promise.all([
     stockSummary(),
     buildAlerts(),
-    Purchase.find({ status: { $ne: 'Completed' } }).select('orderedQty acceptedQty replacementPending waivedQty status').lean(),
-    Order.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+    Purchase.find({ deletedAt: null, status: { $ne: 'Completed' } }).select('orderedQty acceptedQty replacementPending waivedQty status').lean(),
+    Order.aggregate([{ $match: { deletedAt: null } }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
     DamageRecord.aggregate([{ $group: { _id: '$reason', quantity: { $sum: '$quantity' }, cost: { $sum: '$cost' } } }, { $sort: { cost: -1 } }]),
     Order.aggregate([
-      { $match: { status: 'Delivered' } },
+      { $match: { status: 'Delivered', deletedAt: null } },
       {
         $group: {
           _id: null,
