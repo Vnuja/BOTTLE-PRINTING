@@ -127,7 +127,7 @@ function NewPurchase({ onClose, onDone }) {
             <dt className="total">Final batch cost</dt><dd className="total">{money(preview.finalCost)}</dd>
             <dt>Unit cost (final ÷ quantity)</dt><dd>{money(preview.unit)}</dd>
           </dl>
-          <p className="muted">The batch cost is frozen when the purchase is created and can never be changed.</p>
+          <p className="muted">Expenses added later are also added to the batch cost and unit cost (every change is kept in the batch cost history).</p>
         </div>
 
         <div className="form-foot">

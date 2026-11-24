@@ -3,8 +3,22 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 const imm = (extra = {}) => ({ immutable: true, ...extra });
 
-// One batch per purchase. The cost fields are IMMUTABLE: mongoose silently
-// drops any attempt to update them, so batch costs can never be overwritten.
+// One batch per purchase. Identity and the bottle cost are immutable.
+// Final batch cost / unit cost = bottle cost + ALL expenses (including ones added later) / quantity.
+// They only ever change when an expense is added, and every earlier value is kept in costHistory.
+const costEntry = new Schema(
+  {
+    at: { type: Date, default: Date.now },
+    reason: String,
+    amount: Number, // expense amount that caused this change (0 for the first entry)
+    expensesTotal: Number,
+    finalCost: Number,
+    unitCost: Number,
+    by: String,
+  },
+  { _id: false },
+);
+
 const schema = new Schema(
   {
     batchNumber: imm({ type: String, required: true, unique: true }),
@@ -16,9 +30,10 @@ const schema = new Schema(
     purchasedQty: imm({ type: Number, required: true, min: 1 }),
 
     bottleCost: imm({ type: Number, required: true }),
-    expensesTotal: imm({ type: Number, required: true }),
-    finalCost: imm({ type: Number, required: true }),
-    unitCost: imm({ type: Number, required: true }),
+    expensesTotal: { type: Number, required: true },
+    finalCost: { type: Number, required: true },
+    unitCost: { type: Number, required: true },
+    costHistory: [costEntry], // append-only audit trail of every unit cost the batch has had
 
     // Stock counters (changed only inside transactions)
     acceptedQty: { type: Number, default: 0, min: 0 },

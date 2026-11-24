@@ -72,3 +72,21 @@ test('profit = revenue - FIFO bottle cost - printing - damage', () => {
   assert.equal(p.grossProfit, 300000 - 125300 - 17500 - 1003);
   assert.equal(p.profitPct, Math.round(((300000 - 125300 - 17500 - 1003) / 300000) * 10000) / 100);
 });
+
+test('re-pricing after a later expense changes only that batch\'s lines and keeps FIFO split', async () => {
+  const { repriceAllocations, sumCost } = await import('../src/core/fifo.js');
+  const allocs = [
+    { batch: 'b1', batchNumber: 'B1', qty: 200, unitCost: 501, cost: 100200 },
+    { batch: 'b2', batchNumber: 'B2', qty: 50, unitCost: 502, cost: 25100 },
+  ];
+  // expense of Rs. 1,000 on a 500-bottle batch B1 (final 250500 + 1000 -> unit 503)
+  const finalCost = 250500 + 1000;
+  const unit = Math.round((finalCost / 500) * 1e6) / 1e6;
+  assert.equal(unit, 503);
+  const next = repriceAllocations(allocs, 'b1', unit);
+  assert.equal(next[0].unitCost, 503);
+  assert.equal(next[0].cost, 100600);
+  assert.deepEqual(next[1], allocs[1]); // other batch untouched
+  assert.equal(sumCost(next), 100600 + 25100);
+  assert.equal(allocs[0].cost, 100200); // input not mutated
+});

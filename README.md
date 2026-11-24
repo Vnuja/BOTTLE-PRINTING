@@ -54,7 +54,7 @@ Orders accept an optional `externalRef` so the quotation system can create order
 ## 5. Where the business rules live
 | Rule | Enforced in |
 |---|---|
-| Batch cost never changes | `server/src/models/Batch.js` (`immutable` fields) |
+| Batch identity + bottle cost immutable; unit cost changes only via expenses, with history | `server/src/models/Batch.js`, `addExpense` in `purchases.service.js`, `batches/repricing.js` |
 | FIFO reservation / costing, stock formulas, profit | `server/src/core/fifo.js` (unit tested) |
 | Receiving, replacements, payment status | `server/src/core/purchaseState.js` (unit tested) |
 | Reservation, damage (available stock only), completion, delivery | `server/src/modules/orders/orders.service.js` (MongoDB transactions) |

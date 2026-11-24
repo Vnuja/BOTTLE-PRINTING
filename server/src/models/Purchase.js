@@ -18,8 +18,6 @@ const expenseSchema = new Schema(
     amount: { type: Number, required: true, min: 0 },
     notes: { type: String, trim: true },
     date: { type: Date, default: Date.now },
-    // true when added after the batch was created (batch cost is frozen, so it is NOT in the batch cost)
-    afterBatch: { type: Boolean, default: false },
     addedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: { createdAt: true, updatedAt: false } },

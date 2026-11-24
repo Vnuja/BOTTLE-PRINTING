@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, useAsync } from '../api.js';
-import { EXPENSE_LABELS, fdate, money, qty, today } from '../format.js';
+import { EXPENSE_LABELS, fdate, fdatetime, money, qty, today } from '../format.js';
 import { Badge, ErrorBox, Field, Modal, PageHeader, Panel, Spinner, StatCard, Timeline, useForm, useSubmit } from '../components/ui.jsx';
 
 const METHODS = ['Cash', 'Bank transfer', 'Cheque', 'Card', 'Online payment', 'Other'];
@@ -62,13 +62,13 @@ export default function PurchaseDetail() {
           {b && (
             <>
               <dl className="kv">
-                <dt>Frozen final batch cost</dt><dd>{money(b.finalCost)}</dd>
-                <dt>Frozen unit cost</dt><dd>{money(b.unitCost)}</dd>
+                <dt>Final batch cost (bottles + all expenses)</dt><dd>{money(b.finalCost)}</dd>
+                <dt>Unit cost (final cost ÷ {qty(b.purchasedQty)})</dt><dd>{money(b.unitCost)}</dd>
                 <dt>Purchased / accepted</dt><dd>{qty(b.purchasedQty)} / {qty(b.acceptedQty)}</dd>
                 <dt>Reserved · Used · Damaged</dt><dd>{qty(b.stock.reserved)} · {qty(b.stock.used)} · {qty(b.stock.damaged)}</dd>
                 <dt className="total">Available · Remaining</dt><dd className="total">{qty(b.stock.available)} · {qty(b.stock.remaining)}</dd>
               </dl>
-              <p className="muted" style={{ marginTop: 8 }}>Batch costs never change after the purchase is created.</p>
+              <p className="muted" style={{ marginTop: 8 }}>Every expense is added to the batch cost and unit cost. Earlier unit costs are kept in the history below, never overwritten.</p>
             </>
           )}
         </Panel>
@@ -102,19 +102,34 @@ export default function PurchaseDetail() {
 
       <Panel title={`Expenses (${p.expenses.length})`}>
         <table className="table">
-          <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th>In batch cost?</th><th className="right">Amount</th></tr></thead>
+          <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th className="right">Amount</th></tr></thead>
           <tbody>
             {p.expenses.map((x) => (
               <tr key={x._id}>
                 <td>{fdate(x.date)}</td><td>{EXPENSE_LABELS[x.type]}</td><td>{x.notes || '—'}</td>
-                <td>{x.afterBatch ? <Badge tone="warn">No — added after batch creation</Badge> : <Badge tone="ok">Yes</Badge>}</td>
                 <td className="right">{money(x.amount)}</td>
               </tr>
             ))}
-            {p.expenses.length === 0 && <tr><td colSpan="5" className="muted">No additional expenses.</td></tr>}
+            {p.expenses.length === 0 && <tr><td colSpan="4" className="muted">No additional expenses.</td></tr>}
           </tbody>
         </table>
       </Panel>
+
+      {b?.costHistory?.length > 0 && (
+        <Panel title="Batch cost history">
+          <table className="table">
+            <thead><tr><th>When</th><th>Reason</th><th className="right">Expenses total</th><th className="right">Final batch cost</th><th className="right">Unit cost</th></tr></thead>
+            <tbody>
+              {b.costHistory.map((c, i) => (
+                <tr key={i}>
+                  <td>{fdatetime(c.at)}</td><td>{c.reason}{c.by ? ` · ${c.by}` : ''}</td>
+                  <td className="right">{money(c.expensesTotal)}</td><td className="right">{money(c.finalCost)}</td><td className="right">{money(c.unitCost)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Panel>
+      )}
 
       {p.notes && <Panel title="Notes"><p style={{ whiteSpace: 'pre-wrap' }}>{p.notes}</p></Panel>}
 
@@ -216,7 +231,7 @@ function ExpenseModal({ p, onClose, onDone }) {
   return (
     <Modal title={`Add expense — ${p.purchaseNumber}`} onClose={onClose}>
       <form onSubmit={submit}>
-        <div className="alert alert-warn">The batch cost is frozen. This expense will be added to what you owe, but it will NOT change the batch unit cost.</div>
+        <div className="alert alert-info">This expense is added to what you owe AND to the batch cost, so the unit cost goes up. Orders that are not yet delivered are re-costed; delivered orders keep their final profit.</div>
         <div className="form-grid">
           <Field label="Expense type">
             <select {...bind('type')}>{Object.entries(EXPENSE_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>

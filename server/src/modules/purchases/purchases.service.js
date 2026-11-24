@@ -15,6 +15,7 @@ import { num, str, date, oid, isOid } from '../../lib/validate.js';
 import { applyReceipt, derivePaymentStatus, outstandingQty } from '../../core/purchaseState.js';
 import { escapeRegex, pageParams, sortParam } from '../../lib/query.js';
 import { stockOf } from '../../core/fifo.js';
+import { repriceOpenOrders } from '../batches/repricing.js';
 
 const startOfToday = () => {
   const d = new Date();
@@ -135,7 +136,7 @@ export async function createPurchase(body, user) {
     const batchId = new mongoose.Types.ObjectId();
 
     // Final Batch Cost = Bottle Cost + Additional Expenses; Unit Cost = Final Batch Cost / Quantity.
-    // Frozen at creation (the Batch schema marks these fields immutable).
+    // Expenses added later raise these again (see addExpense); every value is kept in costHistory.
     const bottleCost = round2(data.orderedQty * data.unitPrice);
     const expensesTotal = sumExpenses(expenses);
     const finalCost = round2(bottleCost + expensesTotal);
@@ -156,6 +157,7 @@ export async function createPurchase(body, user) {
           expensesTotal,
           finalCost,
           unitCost,
+          costHistory: [{ reason: 'Purchase created', amount: expensesTotal, expensesTotal, finalCost, unitCost, by: user.name }],
         },
       ],
       { session },
@@ -220,20 +222,46 @@ export async function addExpense(id, body, user) {
   };
   return withTx(async (session) => {
     const p = await loadPurchase(id, session);
-    // The batch cost is frozen, so an expense added later is recorded and payable
-    // but flagged as NOT part of the batch cost.
-    p.expenses.push({ ...e, afterBatch: true, addedBy: user._id });
+    // Every expense is part of the batch cost: it raises the payable amount AND the batch
+    // final cost / unit cost (final cost / ordered quantity). Earlier unit costs stay in costHistory.
+    p.expenses.push({ ...e, addedBy: user._id });
     p.expensesTotal = sumExpenses(p.expenses);
     p.totalPayable = round2(p.bottleCost + p.expensesTotal);
     p.paymentStatus = derivePaymentStatus(p.totalPayable, p.paidTotal);
     await p.save({ session });
+
+    const batch = await Batch.findById(p.batch).session(session).lean();
+    if (!batch) throw notFound('Batch not found for this purchase');
+    const finalCost = round2(batch.bottleCost + p.expensesTotal);
+    const unitCost = round6(finalCost / batch.purchasedQty);
+    await Batch.updateOne(
+      { _id: batch._id },
+      {
+        $set: { expensesTotal: p.expensesTotal, finalCost, unitCost },
+        $push: {
+          costHistory: {
+            at: new Date(),
+            reason: `Expense added: ${e.type.replace(/_/g, ' ')}`,
+            amount: e.amount,
+            expensesTotal: p.expensesTotal,
+            finalCost,
+            unitCost,
+            by: user.name,
+          },
+        },
+      },
+      { session },
+    );
+    // Orders not yet delivered take the new unit cost; delivered orders keep their final profit.
+    const recosted = await repriceOpenOrders(batch._id, unitCost, batch.batchNumber, user, session);
+
     await logActivity(
       {
         entityType: 'purchase',
         entityId: p._id,
         entityRef: p.purchaseNumber,
         action: 'expense.added',
-        message: `Expense added: ${e.type.replace(/_/g, ' ')} Rs. ${e.amount} (not included in the frozen batch cost)`,
+        message: `Expense added: ${e.type.replace(/_/g, ' ')} Rs. ${e.amount}. ${batch.batchNumber} cost is now Rs. ${finalCost}, unit cost Rs. ${unitCost} (was Rs. ${batch.unitCost})${recosted ? `; ${recosted} undelivered order(s) re-costed` : ''}`,
         user,
       },
       session,

@@ -51,6 +51,13 @@ export function allocateFIFO(batches, qty) {
 
 export const sumCost = (allocations) => round2(allocations.reduce((s, a) => s + a.cost, 0));
 
+/** Re-prices the lines of one batch (other batches' lines stay as they are). */
+export function repriceAllocations(allocations, batchId, unitCost) {
+  return allocations.map((a) =>
+    String(a.batch) === String(batchId) ? { ...a, unitCost, cost: round2(a.qty * unitCost) } : a,
+  );
+}
+
 /** Gross profit - only ever computed when an order is delivered. */
 export function orderProfit({ quantity, sellingPrice, allocations, printingCost, damageCost }) {
   const revenue = round2(quantity * sellingPrice);

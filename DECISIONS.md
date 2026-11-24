@@ -9,8 +9,8 @@ Your business rules were implemented as written. Where the spec was silent or tw
 | 1 | Stock formula | Total = accepted − used. Damaged stays inside Total. **Available = Total − Reserved − Damaged**. Remaining = Total − Damaged. |
 | 2 | When bottles become "Used" | When production is **Completed** (reserved → used). |
 | 3 | Batch creation | A batch is created with the purchase (quantity = ordered quantity). It holds **no stock until goods are received**; only accepted bottles count. |
-| 4 | Unit cost | Final batch cost ÷ **ordered** quantity, frozen at creation (rejections do not change it). |
-| 5 | **Conflict:** expenses that appear after the batch exists (return transport, replacement delivery) | Recorded and added to what you owe the supplier, flagged "not in batch cost". The batch cost stays frozen. |
+| 4 | Unit cost | Final batch cost ÷ **ordered** quantity (rejections do not change it). Changes only when an expense is added. |
+| 5 | Expenses that appear after the purchase (return transport, replacement delivery) | **Decided by you:** every expense is added to the batch cost and the unit cost (final cost ÷ ordered quantity), and to what you owe the supplier. Each change is appended to the batch's cost history, never overwritten. Orders **not yet delivered** that use that batch are re-costed (bottle cost and damage cost) and logged on their timeline; **delivered** orders keep their final profit. |
 | 6 | "Oldest batch" | Earliest purchase date, then batch number. |
 | 7 | Reservation | All-or-nothing. If stock is short, the order stays **Confirmed** with a clear message (no partial reservation / backorder). |
 | 8 | Production damage | Taken from **available** stock, oldest batch first. If available stock is too low the damage cannot be recorded (reserved stock is never reduced). Damage cost = bottle cost only (not printing). |
@@ -27,6 +27,9 @@ Your business rules were implemented as written. Where the spec was silent or tw
 - **`source` / `externalRef` on orders** — your rule 11 (future quotation API) with no schema change later.
 - Sequential numbers (PO-0001, ORD-0001, BATCH-001), activity log, global search, versioned `/api/v1`.
 
+## B2. Edge case of decision 5 (please confirm)
+An expense added after some bottles were already delivered is spread over the whole batch quantity. The share for bottles already delivered is **not** charged to those orders (their profit is final), so that part is not recovered in any order's profit. Alternatives: charge only the bottles still in stock, or let delivered orders' profit be re-opened. Say which you prefer.
+
 ## C. Gaps from my review that are NOT built (need your decision first)
 1. Stock adjustments / physical stock count (loss, theft, found stock).
 2. Supplier refunds / credit notes for rejected goods.
@@ -40,4 +43,4 @@ Your business rules were implemented as written. Where the spec was silent or tw
 ## D. Technical deviations from what I said earlier
 - Money is stored as numbers rounded to 2 decimals (unit cost to 6), **not** Decimal128.
 - Plain JavaScript, not TypeScript.
-- Server tests (16) pass here. The API and UI could not be run in my workspace (no package install / no MongoDB), so **first run on your machine is the first integration test** — tell me about any error and I will fix it.
+- Server tests (17) pass here. The API and UI could not be run in my workspace (no package install / no MongoDB), so **first run on your machine is the first integration test** — tell me about any error and I will fix it.
