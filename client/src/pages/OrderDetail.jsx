@@ -90,6 +90,8 @@ export default function OrderDetail() {
               <dt>− Damage cost</dt><dd>{money(p.damageCost)}</dd>
               <dt>− Delivery cost</dt><dd>{money(p.deliveryCost || 0)}</dd>
               <dt>− Expenses after delivery</dt><dd>{money(p.expensesTotal || 0)}</dd>
+              <dt className="muted">&nbsp;&nbsp;of which paid</dt><dd className="muted">{money(o.expensePaidTotal || 0)}</dd>
+              <dt className="muted">&nbsp;&nbsp;of which still unpaid</dt><dd className="muted">{money(expBalance)}</dd>
               <dt className="total">Gross profit</dt><dd className="total">{money(p.grossProfit)}</dd>
               <dt>Profit %</dt><dd>{p.profitPct}%</dd>
             </dl>
