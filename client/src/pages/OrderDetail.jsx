@@ -89,9 +89,8 @@ export default function OrderDetail() {
               <dt>− Printing cost</dt><dd>{money(p.printingCost)}</dd>
               <dt>− Damage cost</dt><dd>{money(p.damageCost)}</dd>
               <dt>− Delivery cost</dt><dd>{money(p.deliveryCost || 0)}</dd>
-              <dt>− Expenses after delivery</dt><dd>{money(p.expensesTotal || 0)}</dd>
-              <dt className="muted">&nbsp;&nbsp;of which paid</dt><dd className="muted">{money(o.expensePaidTotal || 0)}</dd>
-              <dt className="muted">&nbsp;&nbsp;of which still unpaid</dt><dd className="muted">{money(expBalance)}</dd>
+              <dt>− Expenses paid (after delivery)</dt><dd>{money(p.expensesTotal || 0)}</dd>
+              <dt className="muted">&nbsp;&nbsp;Expenses still unpaid (not yet deducted)</dt><dd className="muted">{money(expBalance)}</dd>
               <dt className="total">Gross profit</dt><dd className="total">{money(p.grossProfit)}</dd>
               <dt>Profit %</dt><dd>{p.profitPct}%</dd>
             </dl>
@@ -137,7 +136,7 @@ export default function OrderDetail() {
               {!o.expenses?.length && <tr><td colSpan={isAdmin ? 5 : 4} className="muted">No expenses after delivery.</td></tr>}
             </tbody>
           </table>
-          <p className="muted" style={{ marginTop: 8 }}>Each expense reduces this order's profit. The earlier profit stays in the timeline.</p>
+          <p className="muted" style={{ marginTop: 8 }}>An expense reduces this order's gross profit as it is paid. Unpaid expenses are shown but not yet deducted.</p>
         </Panel>
         <Panel
           title={`Payments for expenses (${o.expensePayments?.length || 0})`}
@@ -161,7 +160,7 @@ export default function OrderDetail() {
               {!o.expensePayments?.length && <tr><td colSpan={isAdmin ? 6 : 5} className="muted">No payments yet.</td></tr>}
             </tbody>
           </table>
-          <p className="muted" style={{ marginTop: 8 }}>Payments cannot exceed the balance. Administrators can delete a payment entered by mistake.</p>
+          <p className="muted" style={{ marginTop: 8 }}>Each payment reduces this order's gross profit. Payments cannot exceed the balance; administrators can delete a payment entered by mistake.</p>
         </Panel>
         </div>
       )}
@@ -176,7 +175,7 @@ export default function OrderDetail() {
             reload();
           }}
         >
-          The payment of <strong>{money(delPay.amount)}</strong> ({delPay.method}) will be removed and the unpaid balance goes back up by that amount. The deletion is recorded in the timeline.
+          The payment of <strong>{money(delPay.amount)}</strong> ({delPay.method}) will be removed, the unpaid balance goes back up and this order's gross profit increases by that amount. The deletion is recorded in the timeline.
         </ConfirmDialog>
       )}
       {payExp && <ExpensePaymentModal o={o} balance={expBalance} onClose={() => setPayExp(false)} onDone={() => { setPayExp(false); reload(); }} />}
@@ -192,7 +191,7 @@ export default function OrderDetail() {
             reload();
           }}
         >
-          <strong>{ORDER_EXPENSE_LABELS[delExp.type]}</strong> ({money(delExp.amount)}) will be removed and this order's profit increases by that amount.
+          <strong>{ORDER_EXPENSE_LABELS[delExp.type]}</strong> ({money(delExp.amount)}) will be removed from what is owed. Profit only changes through payments, and an expense that has been paid for cannot be deleted below the paid amount.
         </ConfirmDialog>
       )}
       {delivering && <DeliverModal id={id} onClose={() => setDelivering(false)} onDone={() => { setDelivering(false); reload(); }} />}
@@ -274,7 +273,7 @@ function OrderExpenseModal({ id, onClose, onDone }) {
           <Field label="Date"><input type="date" required {...bind('date')} /></Field>
           <Field label="Notes"><input {...bind('notes')} /></Field>
         </div>
-        <p className="muted" style={{ marginTop: 12 }}>This reduces the delivered profit of this order.</p>
+        <p className="muted" style={{ marginTop: 12 }}>The expense is owed from now on. It reduces this order's gross profit as you pay it.</p>
         <div className="form-foot">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" disabled={busy}>Add expense</button>

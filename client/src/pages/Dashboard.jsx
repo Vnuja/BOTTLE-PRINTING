@@ -75,7 +75,7 @@ export default function Dashboard() {
           <StatCard label="Printing Cost" value={money(profit.printingCost)} />
           <StatCard label="Damage Cost" value={money(profit.damageCost)} />
           <StatCard label="Delivery Cost" value={money(profit.deliveryCost)} />
-          <StatCard label="Order Expenses (after delivery)" value={money(profit.expensesTotal)} sub={`Paid ${money(profit.expensesTotal - profit.expensesUnpaid)} · Unpaid ${money(profit.expensesUnpaid)}`} />
+          <StatCard label="Expenses Paid (after delivery)" value={money(profit.expensesTotal)} sub={`Still unpaid ${money(profit.expensesUnpaid)} (not yet in profit)`} />
         </div>
         <div className="grid grid-2" style={{ margin: '16px 0 0' }}>
           <StatCard label="Gross Profit" value={money(profit.grossProfit)} tone={profit.grossProfit < 0 ? 'danger' : 'ok'} />

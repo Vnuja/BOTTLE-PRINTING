@@ -364,13 +364,13 @@ function reprofit(order) {
     printingCost: order.printingCost,
     damageCost: order.damageCost,
     deliveryCost: order.deliveryCost || 0,
-    otherCosts: order.expensesTotal,
+    otherCosts: order.expensePaidTotal || 0, // cash basis: an expense reduces profit as it is PAID
   });
 }
 
 /**
  * An extra cost that appears AFTER delivery (return delivery, compensation, repair...).
- * It reduces the delivered profit; the previous profit is kept in the activity log.
+ * It is owed from now on and reduces the delivered profit as it is paid (see addOrderExpensePayment).
  */
 export async function addOrderExpense(id, body, user) {
   const e = {
@@ -394,7 +394,7 @@ export async function addOrderExpense(id, body, user) {
         entityId: order._id,
         entityRef: order.orderNumber,
         action: 'order.expense.added',
-        message: `Expense added after delivery: ${e.type.replace(/_/g, ' ')} Rs. ${e.amount}. Profit Rs. ${before} -> Rs. ${order.profit.grossProfit}`,
+        message: `Expense added after delivery: ${e.type.replace(/_/g, ' ')} Rs. ${e.amount} (unpaid; profit Rs. ${before} -> Rs. ${order.profit.grossProfit}, it reduces profit as it is paid)`,
         user,
       },
       session,
@@ -457,7 +457,9 @@ export async function addOrderExpensePayment(id, body, user) {
       throw badRequest(`A full payment must equal the pending balance (Rs. ${balance})`);
     }
     order.expensePayments.push({ type, amount, paymentDate, method, reference, notes, recordedBy: user?.name });
+    const profitBefore = order.profit.grossProfit;
     order.expensePaidTotal = round2(order.expensePaidTotal + amount);
+    order.profit = reprofit(order); // paid expenses reduce the gross profit
     await order.save({ session });
     await logActivity(
       {
@@ -465,7 +467,7 @@ export async function addOrderExpensePayment(id, body, user) {
         entityId: order._id,
         entityRef: order.orderNumber,
         action: 'order.expense.paid',
-        message: `Payment for expenses after delivery: Rs. ${amount} (${type}) via ${method}${reference ? ` ref ${reference}` : ''}. Balance Rs. ${round2(order.expensesTotal - order.expensePaidTotal)}`,
+        message: `Payment for expenses after delivery: Rs. ${amount} (${type}) via ${method}${reference ? ` ref ${reference}` : ''}. Balance Rs. ${round2(order.expensesTotal - order.expensePaidTotal)}. Gross profit Rs. ${profitBefore} -> Rs. ${order.profit.grossProfit}`,
         user,
       },
       session,
@@ -484,7 +486,9 @@ export async function deleteOrderExpensePayment(id, paymentId, user) {
     if (!pay) throw notFound('Payment not found');
     const removed = { type: pay.type, amount: pay.amount, method: pay.method, reference: pay.reference };
     order.expensePayments.pull({ _id: paymentId });
+    const profitBefore = order.profit.grossProfit;
     order.expensePaidTotal = round2(order.expensePayments.reduce((s, x) => s + x.amount, 0));
+    order.profit = reprofit(order);
     await order.save({ session });
     await logActivity(
       {
@@ -492,7 +496,7 @@ export async function deleteOrderExpensePayment(id, paymentId, user) {
         entityId: order._id,
         entityRef: order.orderNumber,
         action: 'order.expense.payment.deleted',
-        message: `Payment deleted: Rs. ${removed.amount} (${removed.type}) via ${removed.method}${removed.reference ? ` ref ${removed.reference}` : ''}. Balance Rs. ${round2(order.expensesTotal - order.expensePaidTotal)}`,
+        message: `Payment deleted: Rs. ${removed.amount} (${removed.type}) via ${removed.method}${removed.reference ? ` ref ${removed.reference}` : ''}. Balance Rs. ${round2(order.expensesTotal - order.expensePaidTotal)}. Gross profit Rs. ${profitBefore} -> Rs. ${order.profit.grossProfit}`,
         user,
       },
       session,

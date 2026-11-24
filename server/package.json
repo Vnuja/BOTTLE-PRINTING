@@ -9,6 +9,7 @@
     "start": "node --env-file=.env src/index.js",
     "seed": "node --env-file=.env src/seed.js",
     "reset-admin": "node --env-file=.env src/reset-admin.js",
+    "recalc-profits": "node --env-file=.env src/recalc-profits.js",
     "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
