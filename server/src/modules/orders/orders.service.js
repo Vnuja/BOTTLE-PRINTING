@@ -212,7 +212,7 @@ export async function startProduction(id, user) {
 }
 
 /**
- * Production damage reduces ONLY available stock (FIFO). Reserved stock and the
+ * Damage (during Production, or after Completion until delivery) reduces ONLY available stock (FIFO). Reserved stock and the
  * customer's order quantity are never touched; the loss belongs to the company.
  */
 export async function recordDamage(id, body, user) {
@@ -221,7 +221,9 @@ export async function recordDamage(id, body, user) {
 
   return withTx(async (session) => {
     const order = await loadOrder(id, session);
-    assertStatus(order, 'Production', 'Recording damage');
+    if (order.status !== 'Production' && order.status !== 'Completed') {
+      throw conflict(`Damage can be recorded while the order is in Production or Completed (this order is "${order.status}")`);
+    }
 
     const batches = await Batch.find(batchFilter(order)).session(session).lean();
     const res = allocateFIFO(batches, quantity);

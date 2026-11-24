@@ -48,14 +48,14 @@ export default function OrderDetail() {
 
       <div className="row gap wrap" style={{ marginBottom: 16 }}>
         {next && <button className="btn btn-primary" disabled={busy} onClick={advance}>{next.label}</button>}
-        {o.status === 'Production' && <button className="btn" onClick={() => setDamage(true)}>Record production damage</button>}
+        {(o.status === 'Production' || o.status === 'Completed') && <button className="btn" onClick={() => setDamage(true)}>Record damage</button>}
       </div>
 
       <div className="grid grid-4">
         <StatCard label="Bottle quantity" value={qty(o.quantity)} sub="Fixed after confirmation" />
         <StatCard label="Sales" value={money(o.revenue)} sub={`${money(o.sellingPrice)} per bottle`} />
         <StatCard label="Printing cost" value={money(o.printingCost)} sub={`${PRINT_LABELS[o.printType]} @ ${money(o.printingRate)} (rate locked)`} />
-        <StatCard label="Production damage" value={qty(o.damageQty)} sub={`Company loss ${money(o.damageCost)}`} tone={o.damageQty ? 'danger' : undefined} />
+        <StatCard label="Damage" value={qty(o.damageQty)} sub={`Company loss ${money(o.damageCost)}`} tone={o.damageQty ? 'danger' : undefined} />
       </div>
 
       <div className="grid grid-2">
@@ -81,7 +81,7 @@ export default function OrderDetail() {
               <dt>Sales revenue</dt><dd>{money(p.revenue)}</dd>
               <dt>− Bottle cost (FIFO)</dt><dd>{money(p.bottleCost)}</dd>
               <dt>− Printing cost</dt><dd>{money(p.printingCost)}</dd>
-              <dt>− Production damage cost</dt><dd>{money(p.damageCost)}</dd>
+              <dt>− Damage cost</dt><dd>{money(p.damageCost)}</dd>
               <dt className="total">Gross profit</dt><dd className="total">{money(p.grossProfit)}</dd>
               <dt>Profit %</dt><dd>{p.profitPct}%</dd>
             </dl>
@@ -105,7 +105,7 @@ export default function OrderDetail() {
             {o.damageRecords.length === 0 && <tr><td colSpan="5" className="muted">No damage recorded.</td></tr>}
           </tbody>
         </table>
-        <p className="muted" style={{ marginTop: 8 }}>Damage reduces only available stock. Reserved stock and the customer quantity are never reduced.</p>
+        <p className="muted" style={{ marginTop: 8 }}>Damage reduces only available stock. Reserved stock and the customer quantity are never reduced. It can be recorded during production and after completion, until the order is delivered.</p>
       </Panel>
 
       {o.notes && <Panel title="Notes"><p style={{ whiteSpace: 'pre-wrap' }}>{o.notes}</p></Panel>}
@@ -137,7 +137,7 @@ function DamageModal({ id, onClose, onDone }) {
     if (await run(() => api(`/orders/${id}/damage`, { method: 'POST', body: v }), 'Damage recorded')) onDone();
   };
   return (
-    <Modal title="Record production damage" onClose={onClose}>
+    <Modal title="Record damage" onClose={onClose}>
       <form onSubmit={submit}>
         <div className="form-grid">
           <Field label="Damaged quantity"><input type="number" min="1" step="1" required {...bind('quantity')} /></Field>

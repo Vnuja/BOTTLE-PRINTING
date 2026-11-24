@@ -13,7 +13,7 @@ Your business rules were implemented as written. Where the spec was silent or tw
 | 5 | Expenses that appear after the purchase (return transport, replacement delivery) | **Decided by you:** every expense is added to the batch cost and the unit cost (final cost ÷ ordered quantity), and to what you owe the supplier. Each change is appended to the batch's cost history, never overwritten. Orders **not yet delivered** that use that batch are re-costed (bottle cost and damage cost) and logged on their timeline; **delivered** orders keep their final profit. |
 | 6 | "Oldest batch" | Earliest purchase date, then batch number. |
 | 7 | Reservation | All-or-nothing. If stock is short, the order stays **Confirmed** with a clear message (no partial reservation / backorder). |
-| 8 | Production damage | Taken from **available** stock, oldest batch first. If available stock is too low the damage cannot be recorded (reserved stock is never reduced). Damage cost = bottle cost only (not printing). |
+| 8 | Production damage | Taken from **available** stock, oldest batch first. If available stock is too low the damage cannot be recorded (reserved stock is never reduced). Damage cost = bottle cost only (not printing). **Decided by you:** damage can also be recorded after production is Completed, until the order is Delivered (same source, same cost, included in profit at delivery). |
 | 9 | Low-stock alert | Your spec had no threshold, so it is a setting (default 100) compared with total available bottles. |
 | 10 | Order flow | Only forward: Confirmed → Reserved → Production → Completed → Delivered. No cancel / amend (your spec has none). |
 | 11 | Payments | Cannot exceed the pending balance. "Full payment" must equal the balance. Payable = bottle cost + all expenses. |
@@ -30,6 +30,9 @@ Your business rules were implemented as written. Where the spec was silent or tw
 
 ## B2. Edge case of decision 5 (please confirm)
 An expense added after some bottles were already delivered is spread over the whole batch quantity. The share for bottles already delivered is **not** charged to those orders (their profit is final), so that part is not recovered in any order's profit. Alternatives: charge only the bottles still in stock, or let delivered orders' profit be re-opened. Say which you prefer.
+
+## B3. Please confirm: damage after delivery
+Damage found after an order is **Delivered** (customer complaint, transit breakage) is not allowed, because delivered profit is final. If you want it, the options are: record it as a separate company loss not tied to the order's profit, or re-open the order's profit. Say which you prefer.
 
 ## C. Gaps from my review that are NOT built (need your decision first)
 1. Stock adjustments / physical stock count (loss, theft, found stock).
